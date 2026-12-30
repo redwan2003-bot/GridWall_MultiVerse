@@ -1,0 +1,342 @@
+{
+  "version": 1,
+  "generator": "cuttingmat-core::golden_suite",
+  "profiles": [
+    {
+      "name": "super_ultrawide_32_9",
+      "width_px": 7680,
+      "height_px": 2160,
+      "scale_factor": 1.0,
+      "safe_insets": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 64,
+        "y": 56,
+        "width": 7552,
+        "height": 2048
+      },
+      "cols": 118,
+      "rows": 32,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 40,
+      "margin_right": 40,
+      "margin_top": 32,
+      "margin_bottom": 32,
+      "state_hash": "46adfd7c65c351fffc6ad01df3c0e3e1760fa22e86db101b3f75aeecadfad1b6",
+      "pixel_hash": "04dfaaed975f533e0708ba24a3a455074b424598cb8c34ed95021193163b5ea4"
+    },
+    {
+      "name": "ultrawide_5k2k_21_9",
+      "width_px": 5160,
+      "height_px": 2160,
+      "scale_factor": 1.0,
+      "safe_insets": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 52,
+        "y": 56,
+        "width": 5056,
+        "height": 2048
+      },
+      "cols": 79,
+      "rows": 32,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 28,
+      "margin_right": 28,
+      "margin_top": 32,
+      "margin_bottom": 32,
+      "state_hash": "a7d14ddc38f421c175f0ec043c71fb60cdc9a29187d95067e358f762fc851453",
+      "pixel_hash": "821cd993a614e8634bb6bfce29cac430a565b546f14de839d2a410cdad28e6b0"
+    },
+    {
+      "name": "desktop_4k_16_9_150",
+      "width_px": 3840,
+      "height_px": 2160,
+      "scale_factor": 1.5,
+      "safe_insets": {
+        "top": 0,
+        "right": 0,
+        "bottom": 72,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 64,
+        "y": 52,
+        "width": 3712,
+        "height": 1984
+      },
+      "cols": 58,
+      "rows": 31,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 40,
+      "margin_right": 40,
+      "margin_top": 28,
+      "margin_bottom": 28,
+      "state_hash": "0b8dde496e13be49d6124a08859b47567505603e88aa90ccbda5026e770c4f2a",
+      "pixel_hash": "4847f3f448333e90947d5d4b650e4f6e50f61595fb4df79975d679c6a2d0fc55"
+    },
+    {
+      "name": "widescreen_16_10",
+      "width_px": 3840,
+      "height_px": 2482,
+      "scale_factor": 2.0,
+      "safe_insets": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 64,
+        "y": 57,
+        "width": 3712,
+        "height": 2368
+      },
+      "cols": 58,
+      "rows": 37,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 40,
+      "margin_right": 40,
+      "margin_top": 33,
+      "margin_bottom": 33,
+      "state_hash": "f523f76987b6ae9faaec2e44f81a1a3398304161585b81050fa730a728bbbae7",
+      "pixel_hash": "27dc3d227412f0d862a11dac02059f59b50f268ad0374609292451daf9ce78b9"
+    },
+    {
+      "name": "macbook_notch_16_10",
+      "width_px": 2560,
+      "height_px": 1600,
+      "scale_factor": 2.0,
+      "safe_insets": {
+        "top": 64,
+        "right": 0,
+        "bottom": 96,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 64,
+        "y": 144,
+        "width": 2432,
+        "height": 1280
+      },
+      "cols": 38,
+      "rows": 20,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 40,
+      "margin_right": 40,
+      "margin_top": 56,
+      "margin_bottom": 56,
+      "state_hash": "c6163bf89dde9e0abd390101ed9f0e9230f5e8054bc9e708b73b37dd03f173f3",
+      "pixel_hash": "8db50146424f951935754a673575a43e5fa32b341cbe18e0dfc2bb381db10726"
+    },
+    {
+      "name": "laptop_3_2",
+      "width_px": 2256,
+      "height_px": 1504,
+      "scale_factor": 1.5,
+      "safe_insets": {
+        "top": 0,
+        "right": 0,
+        "bottom": 72,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 72,
+        "y": 76,
+        "width": 2112,
+        "height": 1280
+      },
+      "cols": 33,
+      "rows": 20,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 48,
+      "margin_right": 48,
+      "margin_top": 52,
+      "margin_bottom": 52,
+      "state_hash": "9611ef70a9ceca38665f79ee124a2cfdecd3fb8a229308284fa549f8d8683e86",
+      "pixel_hash": "2fb888deb3a3570f639fbbb778ee890efe29cacbefb749b251e40fad4e813711"
+    },
+    {
+      "name": "portrait_9_16",
+      "width_px": 1080,
+      "height_px": 1920,
+      "scale_factor": 1.0,
+      "safe_insets": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 60,
+        "y": 64,
+        "width": 960,
+        "height": 1792
+      },
+      "cols": 15,
+      "rows": 28,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 36,
+      "margin_right": 36,
+      "margin_top": 40,
+      "margin_bottom": 40,
+      "state_hash": "e16daafd6d89102a188c50e36e53e59465e60a206abb94144f39d7e1bd042066",
+      "pixel_hash": "7b58d1b3759edf4a1f65c5586481a2d04b557bc1dd2ebc1da9c9ef687fbcc5dd"
+    },
+    {
+      "name": "ipad_4_3",
+      "width_px": 2732,
+      "height_px": 2048,
+      "scale_factor": 2.0,
+      "safe_insets": {
+        "top": 48,
+        "right": 0,
+        "bottom": 40,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 54,
+        "y": 100,
+        "width": 2624,
+        "height": 1856
+      },
+      "cols": 41,
+      "rows": 29,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 30,
+      "margin_right": 30,
+      "margin_top": 28,
+      "margin_bottom": 28,
+      "state_hash": "a485713d93ce7729eec7821d7c774f2d449e5b432c809229691c485e9fbb0ba2",
+      "pixel_hash": "6cce0d3984f4038bf9078a62cd12ab603f43d8ba5eea21e8d5db3ecb61a35d14"
+    },
+    {
+      "name": "iphone_dynamic_island",
+      "width_px": 1320,
+      "height_px": 2868,
+      "scale_factor": 3.0,
+      "safe_insets": {
+        "top": 177,
+        "right": 0,
+        "bottom": 102,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 52,
+        "y": 255,
+        "width": 1216,
+        "height": 2432
+      },
+      "cols": 19,
+      "rows": 38,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 28,
+      "margin_right": 28,
+      "margin_top": 54,
+      "margin_bottom": 55,
+      "state_hash": "579fb0db6de36f1461fdeec1c51e2a93e7b45c09548f2f641623271eab665bf6",
+      "pixel_hash": "505fa756e00b19507b079444fa8e62fd6ee86e798e26ced611abcc8e3beff4b3"
+    },
+    {
+      "name": "android_20_9",
+      "width_px": 1080,
+      "height_px": 2400,
+      "scale_factor": 2.625,
+      "safe_insets": {
+        "top": 112,
+        "right": 0,
+        "bottom": 63,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 60,
+        "y": 168,
+        "width": 960,
+        "height": 2112
+      },
+      "cols": 15,
+      "rows": 33,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 36,
+      "margin_right": 36,
+      "margin_top": 32,
+      "margin_bottom": 33,
+      "state_hash": "0a02f5c9f8220fd228786a4194f799a5e21d4dc5d98ae469c5d0a8251e3884c3",
+      "pixel_hash": "b7fb80de975d3eab73ea904156e7fbda6d1f95aab11730a19f4afcde295a4e00"
+    },
+    {
+      "name": "foldable_inner",
+      "width_px": 2208,
+      "height_px": 1768,
+      "scale_factor": 2.625,
+      "safe_insets": {
+        "top": 72,
+        "right": 0,
+        "bottom": 48,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 80,
+        "y": 128,
+        "width": 2048,
+        "height": 1536
+      },
+      "cols": 32,
+      "rows": 24,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 56,
+      "margin_right": 56,
+      "margin_top": 32,
+      "margin_bottom": 32,
+      "state_hash": "b9562e70bb6f9430fbc896fb59778a458375cb10bb2d44e2d5cd52d6cd263cd2",
+      "pixel_hash": "d296605ac78fa1a0f12aff106fbcd9f9b58be9a16100afbc5c0a4b951bdfcf75"
+    },
+    {
+      "name": "foldable_cover",
+      "width_px": 904,
+      "height_px": 2316,
+      "scale_factor": 2.625,
+      "safe_insets": {
+        "top": 96,
+        "right": 0,
+        "bottom": 48,
+        "left": 0
+      },
+      "grid_rect": {
+        "x": 68,
+        "y": 158,
+        "width": 768,
+        "height": 2048
+      },
+      "cols": 12,
+      "rows": 32,
+      "cell_px_x": 64,
+      "cell_px_y": 64,
+      "margin_left": 44,
+      "margin_right": 44,
+      "margin_top": 38,
+      "margin_bottom": 38,
+      "state_hash": "62ee10f77832f986b5d0574ecfdbe69afb208484373e46b7635b5b4b2abdeb4f",
+      "pixel_hash": "b3544d8b661ad8c7aa2e52d3401c0ddc3441dc8d3d5dbab05ce307133caf1eab"
+    }
+  ]
+}
