@@ -231,11 +231,13 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
             }
         }
 
+        let mut config_warning = false;
         if batch.last_event == DisplayEvent::ConfigReloaded {
             if let Some(path) = &self.config_path {
                 let (loaded, warning) = MatConfig::load_or_recover_config(path);
                 self.config = loaded.clamped();
                 if let Some(w) = warning {
+                    config_warning = true;
                     let redacted = redact_pii(&w);
                     self.degraded_status = Some(redacted.clone());
                     self.telemetry.record(SyncEventRecord::sanitized(
@@ -316,7 +318,7 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
         }
 
         if pending.is_empty() {
-            if report.failures == 0 {
+            if report.failures == 0 && !config_warning {
                 self.degraded_status = None;
             }
             return report;
@@ -472,7 +474,7 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
             }
         }
 
-        if report.failures == 0 {
+        if report.failures == 0 && !config_warning {
             self.degraded_status = None;
         }
         report

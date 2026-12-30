@@ -556,6 +556,8 @@ pub mod native {
             if hr_pos < 0 {
                 return Err(self.helper.classify_hresult(hr_pos as u32));
             }
+            // SAFETY: `wp` is a valid non-null `IDesktopWallpaper` proxy and `wide_path` is a live
+            // NUL-terminated UTF-16 buffer for the duration of `set_wallpaper`.
             let hr_set =
                 unsafe { ((*(*wp).lp_vtbl).set_wallpaper)(wp, ptr::null(), wide_path.as_ptr()) };
             if hr_set < 0 {

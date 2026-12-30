@@ -371,6 +371,11 @@ pub mod native {
                     sel_registerName(b"stringWithUTF8String:\0".as_ptr().cast()),
                     c_path.as_ptr(),
                 );
+                if path_obj.is_null() {
+                    return Err(ApplyError::permanent(
+                        "NSString stringWithUTF8String returned nil",
+                    ));
+                }
                 let url_obj = msg_ptr1(
                     ns_url_cls,
                     sel_registerName(b"fileURLWithPath:\0".as_ptr().cast()),
@@ -388,6 +393,12 @@ pub mod native {
                     ns_dict_cls,
                     sel_registerName(b"dictionary\0".as_ptr().cast()),
                 );
+                if url_obj.is_null() || screen.is_null() || workspace.is_null() || options.is_null()
+                {
+                    return Err(ApplyError::transient(
+                        "AppKit returned nil screen/workspace/url/options",
+                    ));
+                }
                 let mut err: *mut c_void = std::ptr::null_mut();
                 let ok = msg_set(
                     workspace,

@@ -482,24 +482,43 @@ fn backup_corrupt_file(path: &Path, file_name: &str, reason: &str) -> String {
     }
 }
 
-/// Strips ANSI escape sequences and control characters, trims, and caps at 64 chars.
+/// Strips ANSI escape sequences (CSI/OSC), BiDi controls, and control characters, trims, and caps at 64 chars.
 pub(crate) fn sanitize_corner_stamp(input: &str) -> Option<String> {
     let mut out = String::with_capacity(input.len().min(MAX_CORNER_STAMP_CHARS * 4));
     let mut chars = input.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\x1b' {
-            // Skip CSI sequence: ESC '[' <params> <final byte>
-            if chars.peek() == Some(&'[') {
-                let _ = chars.next();
-                for next in chars.by_ref() {
-                    if ('@'..='~').contains(&next) {
-                        break;
+            match chars.peek().copied() {
+                // Skip CSI sequence: ESC '[' <params> <final byte>
+                Some('[') => {
+                    let _ = chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
                     }
                 }
+                // Skip OSC sequence: ESC ']' ... (BEL or ST ESC '\')
+                Some(']') => {
+                    let _ = chars.next();
+                    let mut prev_esc = false;
+                    for next in chars.by_ref() {
+                        if next == '\x07' || (prev_esc && next == '\\') {
+                            break;
+                        }
+                        prev_esc = next == '\x1b';
+                    }
+                }
+                _ => {}
             }
             continue;
         }
-        if c.is_control() {
+        if c.is_control()
+            || matches!(
+                c,
+                '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}'
+            )
+        {
             continue;
         }
         out.push(c);
@@ -643,7 +662,23 @@ fn check_toml_depth(text: &str, max_depth: usize) -> Result<(), RenderError> {
                 }
                 let start = if is_array_table { idx + 2 } else { idx + 1 };
                 let mut end = start;
+                let mut in_quote: Option<u8> = None;
+                let mut escaped = false;
                 for (j, nb) in bytes.by_ref() {
+                    if let Some(q) = in_quote {
+                        if q == b'"' && escaped {
+                            escaped = false;
+                        } else if q == b'"' && nb == b'\\' {
+                            escaped = true;
+                        } else if nb == q {
+                            in_quote = None;
+                        }
+                        continue;
+                    }
+                    if nb == b'"' || nb == b'\'' {
+                        in_quote = Some(nb);
+                        continue;
+                    }
                     if nb == b']' {
                         end = j;
                         if is_array_table && bytes.peek().is_some_and(|(_, nb2)| *nb2 == b']') {
@@ -653,6 +688,7 @@ fn check_toml_depth(text: &str, max_depth: usize) -> Result<(), RenderError> {
                     }
                     if nb == b'\n' {
                         end = j;
+                        line_start = true;
                         break;
                     }
                 }

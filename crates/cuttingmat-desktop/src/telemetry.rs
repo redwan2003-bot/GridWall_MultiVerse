@@ -289,7 +289,7 @@ impl Write for RotatingWriteGuard {
         }
         let scrubbed = match std::str::from_utf8(&self.buf) {
             Ok(s) => redact_pii(s),
-            Err(_) => String::from_utf8_lossy(&self.buf).into_owned(),
+            Err(_) => redact_pii(&String::from_utf8_lossy(&self.buf)),
         };
         let mut guard = self
             .writer

@@ -220,16 +220,17 @@ pub fn verify_private_dir(dir: &Path) -> Result<(), CacheError> {
         }
 
         let mode = meta.permissions().mode() & 0o777;
-        if mode != 0o700 {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        if (mode & 0o077) != 0 {
+            let tightened = mode & 0o700;
+            fs::set_permissions(dir, fs::Permissions::from_mode(tightened))?;
             let recheck = fs::symlink_metadata(dir)?;
             if recheck.file_type().is_symlink() {
                 return Err(CacheError::SymlinkRejected(dir.display().to_string()));
             }
             let updated_mode = recheck.permissions().mode() & 0o777;
-            if updated_mode != 0o700 {
+            if (updated_mode & 0o077) != 0 {
                 return Err(CacheError::PermissionDenied(format!(
-                    "failed to enforce 0700 permissions (got {updated_mode:o})"
+                    "failed to strip group/other permissions (got {updated_mode:o})"
                 )));
             }
         }
