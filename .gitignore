@@ -14,3 +14,4 @@ mobile/ios/.swiftpm
 mobile/ios/DerivedData
 __pycache__/
 *.pyc
+*.cdx.json

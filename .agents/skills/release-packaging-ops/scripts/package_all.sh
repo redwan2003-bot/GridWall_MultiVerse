@@ -29,7 +29,7 @@ echo "=== Checking core size budget (< 5 MB stripped) ==="
 ls -lh "$DIST_DIR"
 
 echo "=== Generating CycloneDX SBOM ==="
-cargo cyclonedx --format json --override-filename gridmat.cdx --all --target-dir target
+cargo cyclonedx --format json --override-filename gridmat.cdx --all
 if [[ -f gridmat.cdx.json ]]; then
   mv gridmat.cdx.json "$DIST_DIR/gridmat.cdx.json"
 else
