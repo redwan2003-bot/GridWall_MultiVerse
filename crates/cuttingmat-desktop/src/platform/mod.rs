@@ -1,0 +1,59 @@
+//! Per-OS display enumeration, listener, and wallpaper-application adapters.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::sync_engine::SyncError;
+
+pub mod linux;
+pub mod macos;
+pub mod windows;
+
+/// Validates an OS monitor identifier before passing it to any external setter or map key.
+///
+/// Permits only `[A-Za-z0-9._:-]+` with length `1..=64` and rejects leading `-` (flag injection).
+pub fn validate_monitor_id(id: &str) -> Result<&str, SyncError> {
+    if id.is_empty() || id.len() > 64 {
+        return Err(SyncError::InvalidMonitorId(id.to_string()));
+    }
+    if id.starts_with('-') {
+        return Err(SyncError::InvalidMonitorId(id.to_string()));
+    }
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+    {
+        return Err(SyncError::InvalidMonitorId(id.to_string()));
+    }
+    Ok(id)
+}
+
+/// Canonicalizes `path` and asserts it is a non-symlink regular file located inside `cache_dir`.
+pub fn validate_canonical_cache_file(path: &Path, cache_dir: &Path) -> Result<PathBuf, SyncError> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| SyncError::InvalidCachePath(format!("failed to stat wallpaper path: {e}")))?;
+    if meta.file_type().is_symlink() {
+        return Err(SyncError::InvalidCachePath(
+            "wallpaper path must not be a symlink".to_string(),
+        ));
+    }
+    if !meta.file_type().is_file() {
+        return Err(SyncError::InvalidCachePath(
+            "wallpaper path must be a regular file".to_string(),
+        ));
+    }
+
+    let canon_dir = fs::canonicalize(cache_dir).map_err(|e| {
+        SyncError::InvalidCachePath(format!("failed to canonicalize cache dir: {e}"))
+    })?;
+    let canon_file = fs::canonicalize(path).map_err(|e| {
+        SyncError::InvalidCachePath(format!("failed to canonicalize wallpaper: {e}"))
+    })?;
+
+    if !canon_file.starts_with(&canon_dir) {
+        return Err(SyncError::InvalidCachePath(
+            "wallpaper path escapes private cache directory".to_string(),
+        ));
+    }
+    Ok(canon_file)
+}

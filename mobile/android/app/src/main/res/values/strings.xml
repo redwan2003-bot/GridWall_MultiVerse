@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GridMat</string>
+    <string name="wallpaper_label">GridMat Cutting Mat</string>
+    <string name="wallpaper_description">Offline-first procedural drafting and cutting-mat live wallpaper with zero idle loops.</string>
+</resources>

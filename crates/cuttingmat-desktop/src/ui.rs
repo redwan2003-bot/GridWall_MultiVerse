@@ -1,0 +1,684 @@
+//! On-demand lightweight native `eframe` (`glow`) settings configurator window.
+//!
+//! Runs strictly in a separate `--settings` child process so the resident tray daemon
+//! never loads OpenGL, EGL, GLX, or Mesa drivers.
+
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use cuttingmat_core::{
+    compute_credit_card_ppi, render, AlignmentMode, CalibrationProfile, CustomPalette,
+    DisplayGeometry, GridVariant, MatConfig, MeasurementSystem, PaletteId, PaperGuide,
+    RulerPlacement, RuntimeState, ShadowProfile, ThemeMode, VisualMode, ISO_ID1_CARD_HEIGHT_MM,
+    ISO_ID1_CARD_WIDTH_MM,
+};
+use eframe::egui;
+
+use crate::cache::{resolve_private_config_path, save_config_atomic};
+use crate::telemetry::redact_pii;
+
+const PREVIEW_WIDTH: u32 = 640;
+const PREVIEW_HEIGHT: u32 = 360;
+
+const ALL_PAPER_GUIDES: [(PaperGuide, &str); 6] = [
+    (PaperGuide::A4, "A4"),
+    (PaperGuide::A5, "A5"),
+    (PaperGuide::A6, "A6"),
+    (PaperGuide::UsLetter, "US Letter"),
+    (PaperGuide::Frame16x9, "16:9 Frame"),
+    (PaperGuide::Frame4x3, "4:3 Frame"),
+];
+
+/// Launches the standalone `eframe` settings configurator window.
+pub fn run_settings_ui() -> Result<(), String> {
+    let config_path = resolve_private_config_path().map_err(|e| e.to_string())?;
+    let (config, warning) = MatConfig::load_or_recover_config(&config_path);
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("GridMat — Settings & Calibration")
+            .with_inner_size([1120.0, 740.0])
+            .with_min_inner_size([860.0, 560.0]),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "GridMat Settings",
+        options,
+        Box::new(move |_cc| Ok(Box::new(SettingsApp::new(config, config_path, warning)))),
+    )
+    .map_err(|e| format!("settings window failed: {e}"))
+}
+
+struct SettingsApp {
+    config: MatConfig,
+    config_path: PathBuf,
+    preview_dirty: bool,
+    preview_texture: Option<egui::TextureHandle>,
+    preview_error: Option<String>,
+    use_custom_palette: bool,
+    selected_curated: usize,
+    custom_palette: CustomPalette,
+    custom_shadow_hex: String,
+    corner_stamp_buf: String,
+    paper_flags: [bool; 6],
+    card_width_px: f64,
+    show_calibration_box: bool,
+    status_message: Option<String>,
+}
+
+impl SettingsApp {
+    fn new(config: MatConfig, config_path: PathBuf, warning: Option<String>) -> Self {
+        let clamped = config.clamped();
+        let (use_custom_palette, selected_curated, custom_palette) = match &clamped.palette {
+            PaletteId::ClassicCraftGreen => (false, 0, default_custom_palette()),
+            PaletteId::MatteCharcoal => (false, 1, default_custom_palette()),
+            PaletteId::WarmStudioCream => (false, 2, default_custom_palette()),
+            PaletteId::DraftingSlateBlue => (false, 3, default_custom_palette()),
+            PaletteId::TerracottaClay => (false, 4, default_custom_palette()),
+            PaletteId::Custom(c) => (true, 0, c.clone()),
+        };
+        let custom_shadow_hex = custom_palette
+            .shadow_tint
+            .clone()
+            .unwrap_or_else(|| "#0A0F0D".to_string());
+        let corner_stamp_buf = clamped.corner_stamp.clone().unwrap_or_default();
+        let mut paper_flags = [false; 6];
+        for (idx, (guide, _)) in ALL_PAPER_GUIDES.iter().enumerate() {
+            paper_flags[idx] = clamped.paper_guides.contains(guide);
+        }
+        let card_width_px = clamped
+            .calibration
+            .map(|c| c.credit_card_width_px)
+            .unwrap_or(323.5);
+
+        Self {
+            config: clamped,
+            config_path,
+            preview_dirty: true,
+            preview_texture: None,
+            preview_error: None,
+            use_custom_palette,
+            selected_curated,
+            custom_palette,
+            custom_shadow_hex,
+            corner_stamp_buf,
+            paper_flags,
+            card_width_px,
+            show_calibration_box: false,
+            status_message: warning.map(|w| redact_pii(&w)),
+        }
+    }
+
+    fn sync_derived_fields(&mut self) {
+        self.config.palette = if self.use_custom_palette {
+            let mut custom = self.custom_palette.clone();
+            let trimmed_shadow = self.custom_shadow_hex.trim();
+            custom.shadow_tint = if trimmed_shadow.is_empty() {
+                None
+            } else {
+                Some(trimmed_shadow.to_string())
+            };
+            PaletteId::Custom(custom)
+        } else {
+            curated_palette_from_index(self.selected_curated)
+        };
+
+        self.config.paper_guides = ALL_PAPER_GUIDES
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, (guide, _))| self.paper_flags[idx].then_some(*guide))
+            .collect();
+
+        let trimmed_stamp = self.corner_stamp_buf.trim();
+        self.config.corner_stamp = if trimmed_stamp.is_empty() {
+            None
+        } else {
+            Some(trimmed_stamp.chars().take(64).collect())
+        };
+
+        if self.show_calibration_box {
+            self.config.calibration = Some(CalibrationProfile {
+                credit_card_width_px: self.card_width_px,
+            });
+        }
+    }
+
+    fn refresh_preview_if_dirty(&mut self, ctx: &egui::Context) {
+        if !self.preview_dirty {
+            return;
+        }
+        self.preview_dirty = false;
+        self.sync_derived_fields();
+
+        let display = DisplayGeometry {
+            monitor_id: "preview".to_string(),
+            width_px: PREVIEW_WIDTH,
+            height_px: PREVIEW_HEIGHT,
+            scale_factor: 1.0,
+            edid_width_mm: Some(597.0),
+            edid_height_mm: Some(336.0),
+            safe_insets: Default::default(),
+            dpi_override: None,
+            is_oled: false,
+        };
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let runtime = RuntimeState {
+            os_dark_mode: !matches!(self.config.theme_mode, ThemeMode::Light),
+            timestamp_secs: now_secs,
+            reduced_motion: false,
+            low_power_mode: false,
+        };
+
+        match render(&display, &self.config, &runtime) {
+            Ok(out) => {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [out.width_px as usize, out.height_px as usize],
+                    &out.rgba_pixels,
+                );
+                match &mut self.preview_texture {
+                    Some(handle) => handle.set(image, egui::TextureOptions::LINEAR),
+                    None => {
+                        self.preview_texture = Some(ctx.load_texture(
+                            "mat-preview",
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+                self.preview_error = None;
+            }
+            Err(err) => {
+                self.preview_error = Some(redact_pii(&err.to_string()));
+            }
+        }
+    }
+
+    fn save_config(&mut self) {
+        self.sync_derived_fields();
+        let clamped = self.config.clamped();
+        match save_config_atomic(&self.config_path, &clamped) {
+            Ok(_) => {
+                self.config = clamped;
+                self.status_message =
+                    Some("Saved config.toml atomically. Daemon reload signaled.".to_string());
+            }
+            Err(err) => {
+                self.status_message = Some(format!(
+                    "Failed to save config: {}",
+                    redact_pii(&err.to_string())
+                ));
+            }
+        }
+    }
+}
+
+impl eframe::App for SettingsApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.refresh_preview_if_dirty(&ctx);
+
+        let mut changed = false;
+
+        egui::Panel::left("gridmat_controls")
+            .resizable(true)
+            .default_size(350.0)
+            .min_size(290.0)
+            .max_size(460.0)
+            .show(ui, |ui| {
+                ui.heading("GridMat Configurator");
+                ui.separator();
+
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    // Palette & Theme
+                    ui.collapsing("Palette & Theme", |ui| {
+                        egui::ComboBox::from_label("Theme Mode")
+                            .selected_text(format!("{:?}", self.config.theme_mode))
+                            .show_ui(ui, |ui| {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.theme_mode,
+                                        ThemeMode::Dark,
+                                        "Dark",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.theme_mode,
+                                        ThemeMode::Light,
+                                        "Light",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.theme_mode,
+                                        ThemeMode::AutoOs,
+                                        "Auto OS",
+                                    )
+                                    .changed();
+                            });
+
+                        changed |= ui
+                            .checkbox(&mut self.use_custom_palette, "Use Custom Hex Palette")
+                            .changed();
+
+                        if !self.use_custom_palette {
+                            let names = [
+                                "Classic Craft Green",
+                                "Matte Charcoal",
+                                "Warm Studio Cream",
+                                "Drafting Slate Blue",
+                                "Terracotta Clay",
+                            ];
+                            egui::ComboBox::from_label("Palette")
+                                .selected_text(names[self.selected_curated.min(4)])
+                                .show_ui(ui, |ui| {
+                                    for (idx, name) in names.iter().enumerate() {
+                                        changed |= ui
+                                            .selectable_value(
+                                                &mut self.selected_curated,
+                                                idx,
+                                                *name,
+                                            )
+                                            .changed();
+                                    }
+                                });
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label("Surface:");
+                                changed |= ui
+                                    .text_edit_singleline(&mut self.custom_palette.surface)
+                                    .changed();
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Minor:");
+                                changed |= ui
+                                    .text_edit_singleline(&mut self.custom_palette.minor)
+                                    .changed();
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Major:");
+                                changed |= ui
+                                    .text_edit_singleline(&mut self.custom_palette.major)
+                                    .changed();
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Border:");
+                                changed |= ui
+                                    .text_edit_singleline(&mut self.custom_palette.border)
+                                    .changed();
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Guide:");
+                                changed |= ui
+                                    .text_edit_singleline(&mut self.custom_palette.guide)
+                                    .changed();
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Text:");
+                                changed |= ui
+                                    .text_edit_singleline(&mut self.custom_palette.text)
+                                    .changed();
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Shadow:");
+                                changed |= ui
+                                    .text_edit_singleline(&mut self.custom_shadow_hex)
+                                    .changed();
+                            });
+                        }
+                    });
+
+                    // Visual Mode & Shadows
+                    ui.collapsing("Surface & Shadows", |ui| {
+                        egui::ComboBox::from_label("Visual Mode")
+                            .selected_text(format!("{:?}", self.config.visual_mode))
+                            .show_ui(ui, |ui| {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.visual_mode,
+                                        VisualMode::Flat,
+                                        "Flat",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.visual_mode,
+                                        VisualMode::FullShadow,
+                                        "FullShadow",
+                                    )
+                                    .changed();
+                            });
+
+                        egui::ComboBox::from_label("Shadow Profile")
+                            .selected_text(format!("{:?}", self.config.shadow_profile))
+                            .show_ui(ui, |ui| {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.shadow_profile,
+                                        ShadowProfile::WindowBlinds,
+                                        "WindowBlinds",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.shadow_profile,
+                                        ShadowProfile::BotanicalCanopy,
+                                        "BotanicalCanopy",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.shadow_profile,
+                                        ShadowProfile::StudioVignette,
+                                        "StudioVignette",
+                                    )
+                                    .changed();
+                            });
+
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.config.shadow_angle_deg, 0.0..=360.0)
+                                    .text("Shadow Angle (°)"),
+                            )
+                            .changed();
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.config.shadow_softness, 0.0..=1.0)
+                                    .text("Shadow Softness"),
+                            )
+                            .changed();
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.config.shadow_opacity, 0.0..=1.0)
+                                    .text("Shadow Opacity"),
+                            )
+                            .changed();
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.config.grain_opacity, 0.0..=0.04)
+                                    .text("Grain Opacity"),
+                            )
+                            .changed();
+                    });
+
+                    // Grid & Rulers
+                    ui.collapsing("Grid & Rulers", |ui| {
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.config.target_cell_px, 8..=512)
+                                    .text("Cell Size (px)"),
+                            )
+                            .changed();
+
+                        egui::ComboBox::from_label("Alignment")
+                            .selected_text(format!("{:?}", self.config.alignment_mode))
+                            .show_ui(ui, |ui| {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.alignment_mode,
+                                        AlignmentMode::PixelPerfectSymmetric,
+                                        "PixelPerfectSymmetric",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.alignment_mode,
+                                        AlignmentMode::PhysicalOneToOne,
+                                        "PhysicalOneToOne",
+                                    )
+                                    .changed();
+                            });
+
+                        egui::ComboBox::from_label("Units")
+                            .selected_text(format!("{:?}", self.config.measurement_system))
+                            .show_ui(ui, |ui| {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.measurement_system,
+                                        MeasurementSystem::Metric,
+                                        "Metric (mm/cm)",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.measurement_system,
+                                        MeasurementSystem::Imperial,
+                                        "Imperial (in)",
+                                    )
+                                    .changed();
+                            });
+
+                        egui::ComboBox::from_label("Ruler Placement")
+                            .selected_text(format!("{:?}", self.config.ruler_placement))
+                            .show_ui(ui, |ui| {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.ruler_placement,
+                                        RulerPlacement::AllFour,
+                                        "AllFour",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.ruler_placement,
+                                        RulerPlacement::TopLeft,
+                                        "TopLeft",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.ruler_placement,
+                                        RulerPlacement::None,
+                                        "None",
+                                    )
+                                    .changed();
+                            });
+
+                        egui::ComboBox::from_label("Grid Variant")
+                            .selected_text(format!("{:?}", self.config.grid_variant))
+                            .show_ui(ui, |ui| {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.grid_variant,
+                                        GridVariant::Lines,
+                                        "Lines",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.grid_variant,
+                                        GridVariant::Crosshairs,
+                                        "Crosshairs",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.grid_variant,
+                                        GridVariant::Dots,
+                                        "Dots",
+                                    )
+                                    .changed();
+                            });
+
+                        changed |= ui
+                            .checkbox(&mut self.config.show_micro_ticks, "Micro Ticks")
+                            .changed();
+                        changed |= ui
+                            .checkbox(
+                                &mut self.config.show_angle_guides,
+                                "Angle Guides (30/45/60°)",
+                            )
+                            .changed();
+                        changed |= ui
+                            .checkbox(&mut self.config.show_center_crosshair, "Center Crosshair")
+                            .changed();
+
+                        ui.label("Paper & Frame Guides:");
+                        for (idx, (_, label)) in ALL_PAPER_GUIDES.iter().enumerate() {
+                            changed |= ui.checkbox(&mut self.paper_flags[idx], *label).changed();
+                        }
+
+                        ui.horizontal(|ui| {
+                            ui.label("Corner Stamp:");
+                            changed |= ui
+                                .text_edit_singleline(&mut self.corner_stamp_buf)
+                                .changed();
+                        });
+                    });
+
+                    // OLED Shift & Solar Sync
+                    ui.collapsing("OLED Protection & Solar Sync", |ui| {
+                        changed |= ui
+                            .checkbox(&mut self.config.oled_shift.enabled, "OLED Pixel Shift")
+                            .changed();
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.config.oled_shift.max_shift_px, 0..=6)
+                                    .text("Max Shift (px)"),
+                            )
+                            .changed();
+                        ui.separator();
+                        changed |= ui
+                            .checkbox(&mut self.config.solar_sync.enabled, "Offline Solar Sync")
+                            .changed();
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(
+                                    &mut self.config.solar_sync.latitude_deg,
+                                    -66.5..=66.5,
+                                )
+                                .text("Latitude (°)"),
+                            )
+                            .changed();
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(
+                                    &mut self.config.solar_sync.tz_offset_minutes,
+                                    -720..=840,
+                                )
+                                .text("UTC Offset (min)"),
+                            )
+                            .changed();
+                    });
+
+                    // ISO/IEC 7810 ID-1 Calibration
+                    ui.collapsing("1:1 Credit-Card Calibration", |ui| {
+                        ui.label(
+                            "Hold a standard ISO/IEC 7810 ID-1 card (85.60 × 53.98 mm) \
+                             against the box below and adjust until edges match.",
+                        );
+                        changed |= ui
+                            .checkbox(&mut self.show_calibration_box, "Show Calibration Box")
+                            .changed();
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.card_width_px, 135.0..=800.0)
+                                    .text("Card Width (px)"),
+                            )
+                            .changed();
+                        if let Ok(ppi) = compute_credit_card_ppi(self.card_width_px) {
+                            ui.label(format!("Computed density: {ppi:.1} PPI"));
+                        } else {
+                            ui.label("Density outside valid 40..=600 PPI range.");
+                        }
+                    });
+
+                    ui.separator();
+                    changed |= ui
+                        .checkbox(&mut self.config.debug_overlay, "Debug Overlay")
+                        .changed();
+
+                    ui.separator();
+                    if ui.button("Save & Apply").clicked() {
+                        self.save_config();
+                    }
+                    if let Some(status) = &self.status_message {
+                        ui.small(status);
+                    }
+                });
+            });
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.heading("Live Cutting-Mat Preview");
+            if let Some(err) = &self.preview_error {
+                ui.colored_label(egui::Color32::LIGHT_RED, err);
+            } else if let Some(tex) = &self.preview_texture {
+                let avail = ui.available_size();
+                let scale = (avail.x / PREVIEW_WIDTH as f32)
+                    .min(
+                        (avail.y
+                            - if self.show_calibration_box {
+                                260.0
+                            } else {
+                                40.0
+                            })
+                            / PREVIEW_HEIGHT as f32,
+                    )
+                    .max(0.25);
+                let size = egui::vec2(PREVIEW_WIDTH as f32 * scale, PREVIEW_HEIGHT as f32 * scale);
+                ui.image((tex.id(), size));
+            }
+
+            if self.show_calibration_box {
+                ui.separator();
+                ui.label("ISO/IEC 7810 ID-1 Reference Card (85.60 × 53.98 mm)");
+                let card_w = self.card_width_px as f32;
+                let card_h = card_w * (ISO_ID1_CARD_HEIGHT_MM / ISO_ID1_CARD_WIDTH_MM) as f32;
+                let (rect, _response) = ui.allocate_exact_size(
+                    egui::vec2(card_w.max(60.0), card_h.max(40.0)),
+                    egui::Sense::hover(),
+                );
+                let painter = ui.painter();
+                painter.rect_filled(
+                    rect,
+                    egui::CornerRadius::same(8),
+                    egui::Color32::from_rgba_unmultiplied(40, 120, 96, 110),
+                );
+                painter.rect_stroke(
+                    rect,
+                    egui::CornerRadius::same(8),
+                    egui::Stroke::new(2.0, egui::Color32::from_rgb(175, 224, 200)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{:.1} × {:.1} px", card_w, card_h),
+                    egui::FontId::monospace(14.0),
+                    egui::Color32::WHITE,
+                );
+            }
+        });
+
+        if changed {
+            self.preview_dirty = true;
+            ctx.request_repaint();
+        }
+    }
+}
+
+fn curated_palette_from_index(idx: usize) -> PaletteId {
+    match idx {
+        1 => PaletteId::MatteCharcoal,
+        2 => PaletteId::WarmStudioCream,
+        3 => PaletteId::DraftingSlateBlue,
+        4 => PaletteId::TerracottaClay,
+        _ => PaletteId::ClassicCraftGreen,
+    }
+}
+
+fn default_custom_palette() -> CustomPalette {
+    CustomPalette {
+        surface: "#1C362D".to_string(),
+        minor: "#2D5245".to_string(),
+        major: "#598B77".to_string(),
+        border: "#9BC7B5".to_string(),
+        guide: "#D9B96A".to_string(),
+        text: "#DCEAE3".to_string(),
+        shadow_tint: Some("#0A1410".to_string()),
+    }
+}

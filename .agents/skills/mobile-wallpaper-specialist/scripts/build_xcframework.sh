@@ -7,18 +7,13 @@ cd "$ROOT_DIR"
 echo "Building cuttingmat-ffi host library and regenerating Kotlin/Swift UniFFI bindings..."
 cargo build --release -p cuttingmat-ffi --features cli
 
-LIB_EXT="so"
-if [[ "$(uname -s)" == "Darwin" ]]; then
-  LIB_EXT="dylib"
-fi
-
 cargo run --release -p cuttingmat-ffi --features cli --bin uniffi-bindgen -- generate \
-  --library "target/release/libcuttingmat_ffi.${LIB_EXT}" \
+  --library "target/release/libcuttingmat_ffi.a" \
   --language kotlin \
   --out-dir mobile/android/app/src/main/java
 
 cargo run --release -p cuttingmat-ffi --features cli --bin uniffi-bindgen -- generate \
-  --library "target/release/libcuttingmat_ffi.${LIB_EXT}" \
+  --library "target/release/libcuttingmat_ffi.a" \
   --language swift \
   --out-dir mobile/ios/GridMat/Generated
 
