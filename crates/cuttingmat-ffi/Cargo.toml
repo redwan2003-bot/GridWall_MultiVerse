@@ -1,0 +1,26 @@
+[package]
+name = "cuttingmat-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "UniFFI bindings for GridMat Android and iOS apps"
+
+[lib]
+name = "cuttingmat_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+default = []
+cli = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+required-features = ["cli"]
+
+[dependencies]
+cuttingmat-core = { version = "0.1.0", path = "../cuttingmat-core" }
+uniffi.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,22 @@
+// Reference contract for GridMat UniFFI mobile bridge (mirrors proc-macro exports in crates/cuttingmat-ffi).
+namespace cuttingmat_ffi {
+    FfiRenderResult render_rgba_if_changed(
+        FfiDisplayGeometry display,
+        FfiMatConfig config,
+        FfiRuntimeState runtime,
+        bytes? last_hash
+    );
+
+    FfiRenderResult render_png_if_changed(
+        FfiDisplayGeometry display,
+        FfiMatConfig config,
+        FfiRuntimeState runtime,
+        bytes? last_hash
+    );
+
+    FfiValidationResult validate_and_normalize_config_toml(string raw_toml);
+
+    double compute_credit_card_ppi(double card_width_px);
+
+    sequence<FfiPaletteInfo> list_curated_palettes();
+};

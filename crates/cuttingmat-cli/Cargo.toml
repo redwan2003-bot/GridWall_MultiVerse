@@ -1,0 +1,21 @@
+[package]
+name = "cuttingmat-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Headless CLI renderer, benchmark runner, and diagnostics exporter for GridMat"
+
+[[bin]]
+name = "gridmat"
+path = "src/main.rs"
+
+[dependencies]
+cuttingmat-core = { version = "0.1.0", path = "../cuttingmat-core" }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+blake3.workspace = true
+zip.workspace = true
