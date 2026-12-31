@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import UniformTypeIdentifiers
 
 @available(iOS 17.0, *)
 enum GridMatAppModeOption: String, AppEnum {

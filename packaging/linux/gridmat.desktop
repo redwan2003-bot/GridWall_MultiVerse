@@ -6,5 +6,5 @@ Comment=Offline-first procedural cutting-mat wallpapers with auto display sync
 Exec=cuttingmat-desktop --settings
 Icon=gridmat
 Terminal=false
-Categories=Utility;Settings;DesktopSettings;
+Categories=Utility;
 Keywords=wallpaper;grid;cutting-mat;display;monitor;

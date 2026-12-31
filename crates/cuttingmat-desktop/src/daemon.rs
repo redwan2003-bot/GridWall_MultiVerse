@@ -213,11 +213,14 @@ pub fn run_daemon() -> Result<(), DaemonError> {
         };
 
         if !listener_started && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) {
-            if let Err(err) = native::spawn_x11_listener(tx.clone()) {
-                tracing::warn!(
-                    error = %redact_pii(&err.to_string()),
-                    "X11 RandR listener unavailable; running on manual/tray events only"
-                );
+            match native::spawn_x11_listener(tx.clone()) {
+                Ok(()) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        error = %redact_pii(&err.to_string()),
+                        "X11 RandR listener unavailable; running on manual/tray events only"
+                    );
+                }
             }
         }
         if let Err(err) = native::spawn_login1_wake_listener(tx.clone()) {

@@ -209,14 +209,15 @@ pub fn verify_private_dir(dir: &Path) -> Result<(), CacheError> {
         use std::os::unix::fs::MetadataExt;
         use std::os::unix::fs::PermissionsExt;
 
-        if let Some(expected_uid) = current_effective_uid() {
-            if meta.uid() != expected_uid {
+        match current_effective_uid() {
+            Some(expected_uid) if meta.uid() != expected_uid => {
                 return Err(CacheError::PermissionDenied(format!(
                     "directory owner uid {} does not match current uid {}",
                     meta.uid(),
                     expected_uid
                 )));
             }
+            _ => {}
         }
 
         let mode = meta.permissions().mode() & 0o777;

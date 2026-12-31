@@ -408,59 +408,60 @@ pub mod native {
         let workarea = query_net_workarea(&conn, root);
 
         let mut displays = Vec::new();
-        if let Ok(cookie) = randr::get_screen_resources_current(&conn, root) {
-            if let Ok(resources) = cookie.reply() {
-                for (idx, &output) in resources.outputs.iter().enumerate() {
-                    let Ok(info_cookie) =
-                        randr::get_output_info(&conn, output, resources.config_timestamp)
-                    else {
-                        continue;
-                    };
-                    let Ok(info) = info_cookie.reply() else {
-                        continue;
-                    };
-                    if info.connection != RandrConnection::CONNECTED || info.crtc == 0 {
-                        continue;
-                    }
-                    let Ok(crtc_cookie) =
-                        randr::get_crtc_info(&conn, info.crtc, resources.config_timestamp)
-                    else {
-                        continue;
-                    };
-                    let Ok(crtc) = crtc_cookie.reply() else {
-                        continue;
-                    };
-                    if crtc.width == 0 || crtc.height == 0 {
-                        continue;
-                    }
-
-                    let raw_name = String::from_utf8_lossy(&info.name);
-                    let monitor_id = sanitize_os_output_name(&raw_name, idx);
-                    let safe_insets = match workarea {
-                        Some((wx, wy, ww, wh)) => compute_workarea_insets(
-                            (
-                                crtc.x as i32,
-                                crtc.y as i32,
-                                crtc.width as u32,
-                                crtc.height as u32,
-                            ),
-                            (wx, wy, ww, wh),
-                        ),
-                        None => SafeInsets::default(),
-                    };
-
-                    displays.push(DisplayGeometry {
-                        monitor_id,
-                        width_px: crtc.width as u32,
-                        height_px: crtc.height as u32,
-                        scale_factor: 1.0,
-                        edid_width_mm: (info.mm_width > 0).then_some(info.mm_width as f64),
-                        edid_height_mm: (info.mm_height > 0).then_some(info.mm_height as f64),
-                        safe_insets,
-                        dpi_override: None,
-                        is_oled: false,
-                    });
+        let maybe_resources = randr::get_screen_resources_current(&conn, root)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok());
+        if let Some(resources) = maybe_resources {
+            for (idx, &output) in resources.outputs.iter().enumerate() {
+                let Ok(info_cookie) =
+                    randr::get_output_info(&conn, output, resources.config_timestamp)
+                else {
+                    continue;
+                };
+                let Ok(info) = info_cookie.reply() else {
+                    continue;
+                };
+                if info.connection != RandrConnection::CONNECTED || info.crtc == 0 {
+                    continue;
                 }
+                let Ok(crtc_cookie) =
+                    randr::get_crtc_info(&conn, info.crtc, resources.config_timestamp)
+                else {
+                    continue;
+                };
+                let Ok(crtc) = crtc_cookie.reply() else {
+                    continue;
+                };
+                if crtc.width == 0 || crtc.height == 0 {
+                    continue;
+                }
+
+                let raw_name = String::from_utf8_lossy(&info.name);
+                let monitor_id = sanitize_os_output_name(&raw_name, idx);
+                let safe_insets = match workarea {
+                    Some((wx, wy, ww, wh)) => compute_workarea_insets(
+                        (
+                            crtc.x as i32,
+                            crtc.y as i32,
+                            crtc.width as u32,
+                            crtc.height as u32,
+                        ),
+                        (wx, wy, ww, wh),
+                    ),
+                    None => SafeInsets::default(),
+                };
+
+                displays.push(DisplayGeometry {
+                    monitor_id,
+                    width_px: crtc.width as u32,
+                    height_px: crtc.height as u32,
+                    scale_factor: 1.0,
+                    edid_width_mm: (info.mm_width > 0).then_some(info.mm_width as f64),
+                    edid_height_mm: (info.mm_height > 0).then_some(info.mm_height as f64),
+                    safe_insets,
+                    dpi_override: None,
+                    is_oled: false,
+                });
             }
         }
 

@@ -22,6 +22,8 @@ targets:
           - Info.plist
           - GridMat.entitlements
           - PrivacyInfo.xcprivacy
+          - Generated/cuttingmat_ffiFFI.h
+          - Generated/cuttingmat_ffiFFI.modulemap
     resources:
       - path: GridMat/PrivacyInfo.xcprivacy
     dependencies:

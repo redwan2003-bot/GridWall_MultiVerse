@@ -24,12 +24,18 @@ if [[ ! -d "mobile/ios/GridMatFFI.xcframework" ]]; then
   else
     cargo build --release --locked -p cuttingmat-ffi --target aarch64-apple-ios
     cargo build --release --locked -p cuttingmat-ffi --target aarch64-apple-ios-sim
+    XCF_HEADERS="$OUT_DIR/xcf-headers"
+    rm -rf "$XCF_HEADERS"
+    mkdir -p "$XCF_HEADERS"
+    cp mobile/ios/GridMat/Generated/cuttingmat_ffiFFI.h "$XCF_HEADERS/"
+    cp mobile/ios/GridMat/Generated/cuttingmat_ffiFFI.modulemap "$XCF_HEADERS/module.modulemap"
     xcodebuild -create-xcframework \
       -library target/aarch64-apple-ios/release/libcuttingmat_ffi.a \
-      -headers mobile/ios/GridMat/Generated \
+      -headers "$XCF_HEADERS" \
       -library target/aarch64-apple-ios-sim/release/libcuttingmat_ffi.a \
-      -headers mobile/ios/GridMat/Generated \
+      -headers "$XCF_HEADERS" \
       -output mobile/ios/GridMatFFI.xcframework
+    rm -rf "$XCF_HEADERS"
   fi
 fi
 
@@ -61,6 +67,8 @@ else
     -configuration Release \
     -destination "generic/platform=iOS" \
     -derivedDataPath "$DERIVED" \
+    ARCHS=arm64 \
+    ONLY_ACTIVE_ARCH=NO \
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
     CODE_SIGN_IDENTITY=""

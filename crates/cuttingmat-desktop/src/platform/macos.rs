@@ -246,13 +246,16 @@ pub mod native {
     static OBSERVER_INIT: Once = Once::new();
 
     fn emit_event(ev: DisplayEvent) {
-        if let Some(lock) = DISPLAY_TX.get() {
-            if let Ok(guard) = lock.lock() {
-                if let Some(tx) = guard.as_ref() {
-                    let _ = tx.send(ev);
-                }
-            }
-        }
+        let Some(lock) = DISPLAY_TX.get() else {
+            return;
+        };
+        let Ok(guard) = lock.lock() else {
+            return;
+        };
+        let Some(tx) = guard.as_ref() else {
+            return;
+        };
+        let _ = tx.send(ev);
     }
 
     extern "C" fn on_display_reconfigured(
