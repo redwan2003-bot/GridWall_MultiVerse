@@ -29,6 +29,54 @@ pub fn query_local_tz_offset_minutes() -> i32 {
     }
 }
 
+/// Signals any running resident daemon process to reload `config.toml` immediately.
+pub fn notify_daemon_config_reload() {
+    #[cfg(target_os = "windows")]
+    {
+        windows::native::broadcast_windows_config_reload();
+    }
+}
+
+/// Triggers the centered transparent glassmorphism live-update popup on the primary display.
+pub fn trigger_desktop_glass_hud(info: &cuttingmat_core::GlassHudInfo) {
+    #[cfg(target_os = "windows")]
+    {
+        windows::native::show_windows_glass_hud(info.clone());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = info;
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe)
+                .arg("--hud-auto")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = info;
+        let has_gui = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        if has_gui {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe)
+                    .arg("--hud-auto")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = info;
+    }
+}
+
 /// Validates an OS monitor identifier before passing it to any external setter or map key.
 ///
 /// Permits only `[A-Za-z0-9._:-]+` with length `1..=64` and rejects leading `-` (flag injection).

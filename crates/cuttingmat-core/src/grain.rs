@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rayon::prelude::*;
 
@@ -123,6 +123,31 @@ pub fn build_surface_tile(surface: RgbaColor, grain_opacity: f32) -> Box<[u8; TI
     tile
 }
 
+type SurfaceTileEntry = (RgbaColor, u32, Arc<[u8; TILE_LEN * 4]>);
+
+fn cached_surface_tile(surface: RgbaColor, grain_opacity: f32) -> Arc<[u8; TILE_LEN * 4]> {
+    static SURFACE_CACHE: OnceLock<Mutex<Option<SurfaceTileEntry>>> = OnceLock::new();
+    let clamped_op = if grain_opacity.is_finite() {
+        grain_opacity.clamp(0.0, 0.04)
+    } else {
+        0.0
+    };
+    let op_bits = clamped_op.to_bits();
+    let cache = SURFACE_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((c, bits, tile)) = guard.as_ref() {
+            if *c == surface && *bits == op_bits {
+                return Arc::clone(tile);
+            }
+        }
+    }
+    let built: Arc<[u8; TILE_LEN * 4]> = Arc::from(build_surface_tile(surface, clamped_op));
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((surface, op_bits, Arc::clone(&built)));
+    }
+    built
+}
+
 /// Fills an RGBA canvas in parallel by tiling the pre-blended surface tile row-by-row.
 pub fn fill_surface_background(
     pixels: &mut [u8],
@@ -151,7 +176,7 @@ pub fn fill_surface_background(
         return;
     }
 
-    let tile = build_surface_tile(surface, grain_opacity);
+    let tile = cached_surface_tile(surface, grain_opacity);
     let tile_row_bytes = GRAIN_TILE_SIZE * 4;
 
     pixels[..row_bytes * height]

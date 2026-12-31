@@ -161,24 +161,22 @@ impl GlyphCache {
             let w = g.width;
             let h = g.height;
             if w > 0 && h > 0 {
-                for gy in 0..h {
-                    let py = gy0 + gy as i32;
-                    if py < 0 || py >= canvas_h as i32 {
-                        continue;
-                    }
-                    let dst_row = py as usize * canvas_w * 4;
+                let gy_start = (-gy0).max(0) as usize;
+                let gy_end = (canvas_h as i32 - gy0).clamp(0, h as i32) as usize;
+                let gx_start = (-gx0).max(0) as usize;
+                let gx_end = (canvas_w as i32 - gx0).clamp(0, w as i32) as usize;
+                for gy in gy_start..gy_end {
+                    let py = (gy0 + gy as i32) as usize;
+                    let dst_row = py * canvas_w * 4;
                     let src_row = gy * w;
-                    for gx in 0..w {
-                        let px = gx0 + gx as i32;
-                        if px < 0 || px >= canvas_w as i32 {
-                            continue;
-                        }
+                    for gx in gx_start..gx_end {
                         let cov = g.coverage[src_row + gx];
                         if cov == 0 {
                             continue;
                         }
+                        let px = (gx0 + gx as i32) as usize;
                         let alpha = ((cov as u32 * color.a as u32 + 127) / 255) as u8;
-                        let off = dst_row + px as usize * 4;
+                        let off = dst_row + px * 4;
                         let blended = RgbaColor::blend_over_opaque(
                             [pixels[off], pixels[off + 1], pixels[off + 2], 255],
                             RgbaColor::new(color.r, color.g, color.b, alpha),

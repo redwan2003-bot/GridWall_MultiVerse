@@ -12,8 +12,8 @@ pub mod telemetry;
 pub mod ui;
 
 pub use cache::{
-    resolve_private_cache_dir, resolve_private_config_path, save_config_atomic,
-    serialize_config_toml, write_wallpaper_atomic, CacheError,
+    prune_stale_cache_files, resolve_private_cache_dir, resolve_private_config_path,
+    save_config_atomic, serialize_config_toml, write_wallpaper_atomic, CacheError,
 };
 pub use debounce::{
     FlushBatch, TrailingDebouncer, DEFAULT_DEBOUNCE_WINDOW, DEFAULT_MAX_DEBOUNCE_WAIT,

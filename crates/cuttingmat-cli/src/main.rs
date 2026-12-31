@@ -14,12 +14,13 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use cuttingmat_core::{
-    compute_layout, compute_month_summary, curated_palette_metadata, encode_bmp, encode_png,
-    evaluate_edid, next_local_midnight_utc_secs, render, render_if_changed, resolve_effective_date,
-    state_hash_hex, swiss_palette_metadata, AlignmentMode, AppMode, CalendarStyle, CustomPalette,
-    DisplayGeometry, EdidStatus, GridVariant, LocalDate, MatConfig, MeasurementSystem, PaletteId,
-    PaperGuide, RenderDecision, RulerPlacement, RuntimeState, SafeInsets, ShadowProfile,
-    VisualMode, WeekendRule, YearProgressMode, MAX_CONFIG_BYTES,
+    composite_glass_hud_centered, compute_layout, compute_month_summary, curated_palette_metadata,
+    encode_bmp, encode_png, evaluate_edid, next_local_midnight_utc_secs, render, render_if_changed,
+    resolve_effective_date, state_hash_hex, swiss_palette_metadata, AlignmentMode, AppMode,
+    CalendarStyle, CustomPalette, DisplayGeometry, EdidStatus, GlassHudInfo, GridVariant,
+    LocalDate, MatConfig, MeasurementSystem, PaletteId, PaperGuide, RenderDecision, RulerPlacement,
+    RuntimeState, SafeInsets, ShadowProfile, VisualMode, WeekendRule, YearProgressMode,
+    MAX_CONFIG_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -247,6 +248,8 @@ struct RenderArgs {
     tz_offset_minutes: Option<i32>,
     #[arg(long)]
     date: Option<String>,
+    #[arg(long)]
+    hud_preview: bool,
     #[arg(long)]
     config: Option<PathBuf>,
     #[arg(long, value_enum)]
@@ -863,7 +866,14 @@ fn cmd_render(args: RenderArgs) -> Result<ExitCode, String> {
             cfg.calendar.tz_offset_minutes = query_cli_local_tz_offset_minutes(now_secs);
         }
     }
-    let out = render(&display, &cfg, &runtime).map_err(|e| format!("render failed: {e}"))?;
+    let mut out = render(&display, &cfg, &runtime).map_err(|e| format!("render failed: {e}"))?;
+    if args.hud_preview {
+        let render_ms = out.render_time_us / 1000;
+        let hud_info = GlassHudInfo::from_config(&display, &cfg, &runtime, render_ms)
+            .map_err(|e| format!("HUD metadata failed: {e}"))?;
+        composite_glass_hud_centered(&mut out.rgba_pixels, out.width_px, out.height_px, &hud_info)
+            .map_err(|e| format!("HUD composite failed: {e}"))?;
+    }
 
     let fmt = infer_image_format(&args.output, args.format);
     let encoded = match fmt {

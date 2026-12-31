@@ -10,6 +10,7 @@ pub mod encode;
 pub mod geometry;
 pub mod grain;
 pub mod hash;
+pub mod hud;
 pub mod modes;
 pub mod palette;
 pub mod renderer;
@@ -41,6 +42,9 @@ pub use geometry::{
 };
 pub use grain::{build_surface_tile, fill_surface_background, grain_tile, GRAIN_TILE_SIZE};
 pub use hash::{compute_solar_state, compute_state_hash, state_hash_hex, SolarState};
+pub use hud::{
+    composite_glass_hud_centered, render_glass_hud_premul_bgra, render_glass_hud_rgba, GlassHudInfo,
+};
 pub use modes::{render_swiss_overlay, resolve_calendar_style, ResolvedCalendarStyle};
 pub use palette::{
     curated_palette_metadata, palette_accent_color, parse_hex_color, resolve_palette,

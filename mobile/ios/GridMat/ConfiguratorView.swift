@@ -27,6 +27,8 @@ struct ConfiguratorView: View {
     @State private var previewImage: UIImage?
     @State private var statusMessage: String?
     @State private var showShortcutsWizard: Bool = false
+    @State private var showGlassHud: Bool = false
+    @State private var lastPreviewHash: Data? = nil
 
     private var calibratedPpi: Double? {
         try? computeCreditCardPpi(cardWidthPx: cardWidthPx)
@@ -34,19 +36,25 @@ struct ConfiguratorView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    previewCard
-                    actionButtons
-                    modeSection
-                    paletteSection
-                    lightingSection
-                    gridSection
-                    oledSection
-                    calibrationSection
-                    shortcutsWizardBanner
+            ZStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        previewCard
+                        actionButtons
+                        modeSection
+                        paletteSection
+                        lightingSection
+                        gridSection
+                        oledSection
+                        calibrationSection
+                        shortcutsWizardBanner
+                    }
+                    .padding()
                 }
-                .padding()
+                if showGlassHud {
+                    centerGlassHud
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
             }
             .navigationTitle("GridMat")
             .sheet(isPresented: $showShortcutsWizard) {
@@ -56,8 +64,65 @@ struct ConfiguratorView: View {
                 isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
             }
             .task(id: renderKey) {
+                let isSubsequentUpdate = lastPreviewHash != nil
                 await refreshPreview()
+                pruneTempFiles()
+                if isSubsequentUpdate {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showGlassHud = true
+                    }
+                    try? await Task.sleep(nanoseconds: 1_600_000_000)
+                    withAnimation(.easeInOut(duration: 0.24)) {
+                        showGlassHud = false
+                    }
+                }
             }
+        }
+    }
+
+    private var centerGlassHud: some View {
+        let active = palettes.first(where: { $0.id == selectedPaletteId })
+        return HStack(spacing: 14) {
+            Circle()
+                .fill(Color(hex: active?.surfaceHex ?? "#1F4A3C"))
+                .frame(width: 34, height: 34)
+                .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 1.5))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("GRIDMAT · LIVE UPDATE")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(active?.name ?? selectedPaletteId)
+                    .font(.subheadline.weight(.semibold))
+                Text("0 old versions kept")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.65), Color.white.opacity(0.16)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.0
+                )
+        )
+        .allowsHitTesting(false)
+    }
+
+    private func pruneTempFiles() {
+        let fm = FileManager.default
+        let tmpDir = fm.temporaryDirectory
+        guard let items = try? fm.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for url in items where url.lastPathComponent.hasPrefix("gridmat-") && url.pathExtension == "png" {
+            try? fm.removeItem(at: url)
         }
     }
 
@@ -339,19 +404,22 @@ struct ConfiguratorView: View {
 
     private func refreshPreview() async {
         let (display, config, runtime) = buildRequest(preview: true)
-        let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+        let prevHash = lastPreviewHash
+        let rendered = await Task.detached(priority: .userInitiated) { () -> (UIImage, Data)? in
             guard let res = try? renderRgbaIfChanged(
                 display: display,
                 config: config,
                 runtime: runtime,
-                lastHash: nil
-            ), res.status == .rendered else {
+                lastHash: prevHash
+            ), res.status == .rendered,
+                  let img = Self.makeImage(fromRgba: res.pixelsOrPng, width: Int(res.widthPx), height: Int(res.heightPx)) else {
                 return nil
             }
-            return Self.makeImage(fromRgba: res.pixelsOrPng, width: Int(res.widthPx), height: Int(res.heightPx))
+            return (img, res.stateHash)
         }.value
-        if let img {
+        if let (img, hash) = rendered {
             previewImage = img
+            lastPreviewHash = hash
         }
     }
 

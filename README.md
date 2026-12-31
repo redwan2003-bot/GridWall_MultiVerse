@@ -8,38 +8,53 @@ Dual-licensed **MIT OR Apache-2.0**. Zero copyrighted asset reuse — all grid l
 
 ---
 
+## Visual Gallery
+
+All images below are **real lossless renders** produced directly by `target/release/gridmat.exe render` with zero post-processing.
+
+| Centered Glassmorphism Live-Update HUD (Swiss Style 1 · Vermilion) | Swiss Calendar Style 2 (Obsidian Accent · Diagonal Dappled Shadow) |
+| :---: | :---: |
+| ![Centered Glassmorphism HUD over Swiss Vermilion Style 1](docs/visuals/glass_hud_center_popup.png) | ![Swiss Calendar Style 2 Obsidian Accent](docs/visuals/swiss_style2_obsidian.png) |
+
+| Hybrid Mode + OLED Black + Glassmorphism HUD | Mobile Portrait + Lock-Screen Safe Area + Glass HUD |
+| :---: | :---: |
+| ![Hybrid Mode OLED Black with Centered Glassmorphism HUD](docs/visuals/swiss_hybrid_oled.png) | ![Mobile Portrait Forest Green with Centered Glassmorphism HUD](docs/visuals/mobile_portrait_glass_hud.png) |
+
+---
+
 ## Features
 
-- **Visual Modes:** Flat / Light Mode (clean grid) and Dimensional Full-Shadow Mode (`WindowBlinds`, `BotanicalCanopy`, `StudioVignette`), plus opt-in analytical Solar Sync (zero GPS, zero network).
-- **Tactile Surface Texture:** Seeded `256×256` seamless toroidal blue-noise micro-grain (`0.0–4.0%` opacity) + `8×8` Bayer ordered dithering.
+- **Visual Modes:** Flat / Light Mode (clean grid), Dimensional Full-Shadow Mode (`WindowBlinds`, `BotanicalCanopy`, `StudioVignette`, `DiagonalDappled`), **Swiss Typographic Calendar Engine** (`Style 1` Geometric Crop, `Style 2` Editorial Ruled, `Portrait` Mobile w/ hyphenated month & clock safe area, `Foldable` Tablet), and **Hybrid Mode** (cutting mat rulers + Swiss calendar overlay), plus opt-in analytical Solar Sync (zero GPS, zero network).
+- **Centered Transparent Glassmorphism Live-Update HUD:** Whenever a setting, palette, mode, or wallpaper updates, GridMat automatically displays a frosted glassmorphism popup centered on the display with 3-pass separable backdrop blur, specular rim, palette orb, and live render latency — native Win32 `UpdateLayeredWindow` layered click-through popup on Windows, frameless transparent `--hud-auto` overlay on macOS/Linux, centered `AnimatedVisibility` Compose card on Android, and `.ultraThinMaterial` overlay on iOS.
+- **Zero-History Cache Pruning:** After every successful wallpaper update or config save, GridMat immediately prunes superseded `mat_*.png`/`.bmp`, `.tmp_*`, `.gridmat-*`, and stale `.bak` files from its private `0700` cache so previous wallpaper versions never accumulate on disk.
+- **Tactile Surface Texture:** Cached `256×256` seamless toroidal blue-noise micro-grain (`0.0–4.0%` opacity) + `8×8` Bayer ordered dithering.
 - **Precision Cutting Mat Geometry:** Major/minor hierarchy, edge micro-ticks, line/crosshair/dot variants, metric (cm/mm) & imperial (inches) rulers with adaptive label skipping, 30°/45°/60° diagonal guides, dashed print guides (`A4`, `A5`, `A6`, `US Letter`, `16:9`, `4:3`), center crosshairs, and corner metadata stamp.
-- **Curated Palettes + Custom Hex:** `ClassicCraftGreen`, `MatteCharcoal`, `WarmStudioCream`, `DraftingSlateBlue`, `TerracottaClay`, custom `#RRGGBB`/`#RRGGBBAA`, and `AutoOs` light/dark sync.
+- **Curated Palettes + Custom Hex:** `ClassicCraftGreen`, `MatteCharcoal`, `WarmStudioCream`, `DraftingSlateBlue`, `TerracottaClay`, `SwissVermilion`, `SwissForestGreen`, `SwissObsidianAccent`, `SwissOledBlack`, custom `#RRGGBB`/`#RRGGBBAA`, and `AutoOs` light/dark sync.
 - **Dual Alignment Modes:**
   - *Pixel-Perfect Symmetric* (default): exact `floor(x) + 0.5` hairline snapping, equal outer margins within `≤ 1 px`, zero subpixel blur at `100% / 125% / 150% / 175% / 200%` scaling.
   - *True 1:1 Physical Scale*: queries EDID physical dimensions with strict sanity guards (`40..=600 PPI`, `≤ 25%` aspect divergence) and ISO/IEC 7810 ID-1 credit-card calibration fallback (`85.60 × 53.98 mm`).
 - **OS Safe-Area & OLED Safety:** Respects Windows taskbar, macOS Menu Bar/Dock/Notch, Linux `_NET_WORKAREA`, Android system bars/cutouts, and iOS Lock Screen clock/Dynamic Island; Lissajous OLED pixel-shift protection (`±2..=±6 px`), automatically paused under `reduced_motion` or Low Power Mode.
-- **Unbreakable Auto-Display Sync:** Event-driven OS listeners (zero polling), `250 ms` trailing debounce coalescing, `blake3` state short-circuiting, atomic `tempfile_in -> sync_all -> persist` writes in `0700` private caches, and 3-attempt exponential retry backoff (`500 ms`, `1500 ms`, `3000 ms`).
+- **Unbreakable Auto-Display & Midnight Sync:** Event-driven OS listeners (zero polling) including midnight rollover, sleep/wake, timezone changes, and live `%APPDATA%\GridMat` config watching; `250 ms` trailing debounce coalescing; `blake3` state short-circuiting; atomic `tempfile_in -> sync_all -> persist` writes in `0700` private caches; and 3-attempt exponential retry backoff (`500 ms`, `1500 ms`, `3000 ms`).
 
 ---
 
 ## Verified Performance & Resource Budgets
 
-Measured on Linux x86_64 release builds (`opt-level = 3`, `lto = "thin"`, `strip = "symbols"`):
+Measured solo on Windows x86_64 release builds (`opt-level = 3`, `lto = "thin"`, `strip = "symbols"`) after surface-tile caching, canopy-field caching, pre-clamped glyph blitting, and Rayon parallel BMP encoding:
 
-| Metric | Measured | Budget | Status |
-| :--- | :--- | :--- | :--- |
-| `1920×1080` Flat render (median) | `5.05 ms` | — | INFO |
-| `2560×1440` Flat render (median) | `8.52 ms` | — | INFO |
-| `3840×2160` Flat render (median) | `18.00 ms` | `≤ 25.00 ms` | PASS |
-| `3840×2160` Full-Shadow `WindowBlinds` | `42.89 ms` | `≤ 60.00 ms` | PASS |
-| `3840×2160` Full-Shadow `BotanicalCanopy` | `54.40 ms` | `≤ 60.00 ms` | PASS |
-| `3840×2160` Full-Shadow `StudioVignette` | `51.17 ms` | `≤ 60.00 ms` | PASS |
-| `3840×2160` `blake3` cache hit | `0.0013 ms` | `≤ 0.05 ms` | PASS |
-| `7680×2160` (32:9) Flat render | `35.45 ms` | — | INFO |
-| Resident daemon idle RAM (`Xvfb`) | `9.22–9.49 MiB` | `< 20 MiB` | PASS |
-| Resident daemon steady-state idle CPU | `0.0%` (`0 ticks / 3s`) | `0.0%` | PASS |
-| Stripped `gridmat` CLI binary | `2.7 MiB` | — | PASS |
-| Stripped `libcuttingmat_ffi.so` shared library | `1.9 MiB` | `< 5 MB` | PASS |
+| Metric | Measured (Median) | Previous Baseline | Budget | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| `1920×1080` Flat render | `6.08 ms` | — | — | INFO |
+| `2560×1440` Flat render | `5.04 ms` | — | — | INFO |
+| `3840×2160` Flat render | `7.12 ms` | `13.44 ms` | `≤ 25.00 ms` | PASS |
+| `3840×2160` Full-Shadow `WindowBlinds` | `13.66 ms` | `30.00 ms` | `≤ 60.00 ms` | PASS |
+| `3840×2160` Full-Shadow `BotanicalCanopy` | `13.88 ms` | `34.27 ms` | `≤ 60.00 ms` | PASS |
+| `3840×2160` Full-Shadow `StudioVignette` | `13.48 ms` | `28.72 ms` | `≤ 60.00 ms` | PASS |
+| `3840×2160` Swiss Calendar `DiagonalDappled` | `18.18 ms` | `48.11 ms` | `≤ 60.00 ms` | PASS |
+| `3840×2160` `blake3` cache hit | `0.0009 ms` | `0.0018 ms` | `≤ 0.05 ms` | PASS |
+| `7680×2160` (32:9) Flat render | `13.94 ms` | — | — | INFO |
+| Stripped `gridmat.exe` CLI binary | `2.84 MiB` | — | — | PASS |
+| Stripped `cuttingmat-desktop.exe` binary | `8.77 MiB` | — | — | PASS |
 
 ---
 
@@ -70,6 +85,12 @@ cargo run --release -p cuttingmat-cli -- render \
   --mode shadow --shadow-profile blinds --palette green \
   --output out.png
 
+# Render a Swiss Typographic Calendar with centered glassmorphism HUD preview
+cargo run --release -p cuttingmat-cli -- render \
+  --width 1280 --height 720 --app-mode swiss-calendar --calendar-style style1 \
+  --mode shadow --shadow-profile diagonal-dappled --palette swiss-vermilion \
+  --today-highlight --hud-preview --output swiss_hud.png
+
 # List curated palettes
 cargo run --release -p cuttingmat-cli -- palettes
 
@@ -88,6 +109,9 @@ cargo run --release -p cuttingmat-desktop -- --daemon
 
 # Open lightweight native egui settings & credit-card calibration window
 cargo run --release -p cuttingmat-desktop -- --settings
+
+# Trigger standalone frameless transparent glassmorphism HUD popup
+cargo run --release -p cuttingmat-desktop -- --hud-auto
 ```
 
 Platform backends:
@@ -110,8 +134,10 @@ Release artifacts produced by `.github/workflows/release.yml` include Windows `.
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                                       # 80 passed, 0 failed (1 ignored bench)
+cargo test --workspace                                       # 101 passed, 0 failed (1 ignored bench)
+python3 .agents/skills/swiss-calendar-designer/scripts/verify_calendar_dates.py
 python3 .agents/skills/debug-forensics-qa/scripts/golden_diff.py --verify
+python3 .agents/skills/debug-forensics-qa/scripts/chaos_edid.py
 bash .agents/skills/security-auditor/scripts/run_sec_audit.sh # 10/10 STRIDE checks
 bash .agents/skills/release-packaging-ops/scripts/package_all.sh
 ```

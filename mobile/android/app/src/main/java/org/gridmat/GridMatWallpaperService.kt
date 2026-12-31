@@ -48,6 +48,20 @@ import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+internal fun pruneTempCache(context: Context) {
+    val dir = context.cacheDir ?: return
+    val files = dir.listFiles() ?: return
+    for (f in files) {
+        if (f.isFile) {
+            try {
+                f.delete()
+            } catch (_: SecurityException) {
+                // Best-effort cleanup of stale temp files.
+            }
+        }
+    }
+}
+
 internal object GridMatDisplayQueries {
     fun queryDisplayGeometry(
         context: Context,
@@ -442,6 +456,7 @@ class GridMatWallpaperService : WallpaperService() {
             lastHash = result.stateHash.copyOf()
             lastRenderedDateKey = currentLocalDateKey()
             prefsStore.saveLastHash(lastHash)
+            pruneTempCache(applicationContext)
             isDirty = false
 
             drawBitmap(holder, bitmap)

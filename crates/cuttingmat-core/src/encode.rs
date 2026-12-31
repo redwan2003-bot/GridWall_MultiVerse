@@ -1,3 +1,5 @@
+use rayon::prelude::*;
+
 use crate::config::RenderError;
 use crate::renderer::RenderOutput;
 
@@ -56,37 +58,42 @@ pub fn encode_bmp(output: &RenderOutput) -> Result<Vec<u8>, RenderError> {
         ));
     }
 
-    let mut out = Vec::with_capacity(total_size);
+    let mut out = vec![0u8; total_size];
     // BITMAPFILEHEADER (14 bytes)
-    out.extend_from_slice(b"BM");
-    out.extend_from_slice(&(total_size as u32).to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes()); // reserved1
-    out.extend_from_slice(&0u16.to_le_bytes()); // reserved2
-    out.extend_from_slice(&(BMP_PIXEL_OFFSET as u32).to_le_bytes());
+    out[0..2].copy_from_slice(b"BM");
+    out[2..6].copy_from_slice(&(total_size as u32).to_le_bytes());
+    out[6..8].copy_from_slice(&0u16.to_le_bytes()); // reserved1
+    out[8..10].copy_from_slice(&0u16.to_le_bytes()); // reserved2
+    out[10..14].copy_from_slice(&(BMP_PIXEL_OFFSET as u32).to_le_bytes());
 
     // BITMAPINFOHEADER (40 bytes)
-    out.extend_from_slice(&(BMP_INFO_HEADER_LEN as u32).to_le_bytes());
-    out.extend_from_slice(&(output.width_px as i32).to_le_bytes());
-    out.extend_from_slice(&(output.height_px as i32).to_le_bytes()); // bottom-up
-    out.extend_from_slice(&1u16.to_le_bytes()); // planes
-    out.extend_from_slice(&32u16.to_le_bytes()); // bit count
-    out.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB uncompressed
-    out.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
-    out.extend_from_slice(&2835i32.to_le_bytes()); // ~72 DPI X
-    out.extend_from_slice(&2835i32.to_le_bytes()); // ~72 DPI Y
-    out.extend_from_slice(&0u32.to_le_bytes()); // colors used
-    out.extend_from_slice(&0u32.to_le_bytes()); // important colors
+    out[14..18].copy_from_slice(&(BMP_INFO_HEADER_LEN as u32).to_le_bytes());
+    out[18..22].copy_from_slice(&(output.width_px as i32).to_le_bytes());
+    out[22..26].copy_from_slice(&(output.height_px as i32).to_le_bytes()); // bottom-up
+    out[26..28].copy_from_slice(&1u16.to_le_bytes()); // planes
+    out[28..30].copy_from_slice(&32u16.to_le_bytes()); // bit count
+    out[30..34].copy_from_slice(&0u32.to_le_bytes()); // BI_RGB uncompressed
+    out[34..38].copy_from_slice(&(pixel_bytes as u32).to_le_bytes());
+    out[38..42].copy_from_slice(&2835i32.to_le_bytes()); // ~72 DPI X
+    out[42..46].copy_from_slice(&2835i32.to_le_bytes()); // ~72 DPI Y
+    out[46..50].copy_from_slice(&0u32.to_le_bytes()); // colors used
+    out[50..54].copy_from_slice(&0u32.to_le_bytes()); // important colors
 
     let row_bytes = w * 4;
-    for y in (0..h).rev() {
-        let src_row = &output.rgba_pixels[y * row_bytes..(y + 1) * row_bytes];
-        for px in src_row.chunks_exact(4) {
-            out.push(px[2]); // B
-            out.push(px[1]); // G
-            out.push(px[0]); // R
-            out.push(px[3]); // A
-        }
-    }
+    let src = &output.rgba_pixels;
+    out[BMP_PIXEL_OFFSET..]
+        .par_chunks_exact_mut(row_bytes)
+        .enumerate()
+        .for_each(|(dst_idx, dst_row)| {
+            let src_y = h - 1 - dst_idx;
+            let src_row = &src[src_y * row_bytes..(src_y + 1) * row_bytes];
+            for (d, s) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
+                d[0] = s[2]; // B
+                d[1] = s[1]; // G
+                d[2] = s[0]; // R
+                d[3] = s[3]; // A
+            }
+        });
     Ok(out)
 }
 
@@ -114,6 +121,30 @@ mod tests {
         assert_eq!(
             u32::from_le_bytes([bmp_bytes[2], bmp_bytes[3], bmp_bytes[4], bmp_bytes[5]]) as usize,
             bmp_bytes.len()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parallel_encode_bmp_writes_exact_bottom_up_bgra_pixels() -> Result<(), RenderError> {
+        let mut out = render(
+            &DisplayGeometry::new("DP-BMP", 2, 2),
+            &MatConfig::default(),
+            &RuntimeState::default(),
+        )?;
+        // Row 0 (top): Red, Green. Row 1 (bottom): Blue, White.
+        out.rgba_pixels = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, // top row
+            0, 0, 255, 255, 255, 255, 255, 255, // bottom row
+        ];
+        let bmp = encode_bmp(&out)?;
+        // Bottom-up BGRA: bottom row first (Blue, White), then top row (Red, Green).
+        assert_eq!(
+            &bmp[BMP_PIXEL_OFFSET..],
+            &[
+                255, 0, 0, 255, 255, 255, 255, 255, // bottom row in BGRA
+                0, 0, 255, 255, 0, 255, 0, 255, // top row in BGRA
+            ]
         );
         Ok(())
     }

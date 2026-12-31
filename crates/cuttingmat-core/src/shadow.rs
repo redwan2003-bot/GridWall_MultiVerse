@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex, OnceLock};
+
 use rayon::prelude::*;
 
 use crate::config::ShadowProfile;
@@ -300,7 +302,21 @@ fn apply_botanical_canopy(
         });
 }
 
-fn build_canopy_field(angle_rad: f32, softness: f32) -> Vec<u16> {
+type CanopyCacheEntry = (u32, u32, Arc<Vec<u16>>);
+
+fn build_canopy_field(angle_rad: f32, softness: f32) -> Arc<Vec<u16>> {
+    static CANOPY_CACHE: OnceLock<Mutex<Option<CanopyCacheEntry>>> = OnceLock::new();
+    let ang_bits = angle_rad.to_bits();
+    let soft_bits = softness.to_bits();
+    let cache = CANOPY_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((a, s, field)) = guard.as_ref() {
+            if *a == ang_bits && *s == soft_bits {
+                return Arc::clone(field);
+            }
+        }
+    }
+
     let mut raw = vec![0.0f32; CANOPY_W * CANOPY_H];
     let dir_x = angle_rad.cos();
     let dir_y = angle_rad.sin();
@@ -361,9 +377,15 @@ fn build_canopy_field(angle_rad: f32, softness: f32) -> Vec<u16> {
         box_blur_v(&tmp, &mut raw, CANOPY_W, CANOPY_H, radius);
     }
 
-    raw.into_iter()
-        .map(|v| (v.clamp(0.0, 1.0) * (LUT_LEN - 1) as f32).round() as u16)
-        .collect()
+    let built = Arc::new(
+        raw.into_iter()
+            .map(|v| (v.clamp(0.0, 1.0) * (LUT_LEN - 1) as f32).round() as u16)
+            .collect(),
+    );
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((ang_bits, soft_bits, Arc::clone(&built)));
+    }
+    built
 }
 
 fn box_blur_h(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {

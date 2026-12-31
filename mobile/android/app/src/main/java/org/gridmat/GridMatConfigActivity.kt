@@ -9,6 +9,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,6 +50,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -132,6 +137,10 @@ private fun GridMatConfiguratorScreen(
         else cuttingMatPalettes + swissPalettes
     }
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var previousRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var lastPreviewHash by remember { mutableStateOf<ByteArray?>(null) }
+    var hudTriggerSeq by remember { mutableIntStateOf(0) }
+    var showGlassHud by remember { mutableStateOf(false) }
 
     val displayMetrics = context.resources.displayMetrics
     val deviceDisplay = remember(
@@ -177,6 +186,16 @@ private fun GridMatConfiguratorScreen(
     fun updatePrefs(next: GridMatPrefs) {
         prefs = next
         store.save(next)
+        pruneTempCache(context)
+        hudTriggerSeq += 1
+    }
+
+    LaunchedEffect(hudTriggerSeq) {
+        if (hudTriggerSeq > 0) {
+            showGlassHud = true
+            delay(1600)
+            showGlassHud = false
+        }
     }
 
     // Render preview at the phone's EXACT native resolution & safe insets so borders,
@@ -195,7 +214,7 @@ private fun GridMatConfiguratorScreen(
                     display = deviceDisplay,
                     config = GridMatConfigMapper.toFfiConfig(prefs, deviceDisplay.scaleFactor),
                     runtime = runtime,
-                    lastHash = null,
+                    lastHash = lastPreviewHash,
                 )
                 if (res.status == FfiRenderStatus.RENDERED) {
                     val bmp = Bitmap.createBitmap(
@@ -204,7 +223,7 @@ private fun GridMatConfiguratorScreen(
                         Bitmap.Config.ARGB_8888
                     )
                     bmp.copyPixelsFromBuffer(ByteBuffer.wrap(res.pixelsOrPng))
-                    bmp.asImageBitmap()
+                    Pair(bmp, res.stateHash.copyOf())
                 } else {
                     null
                 }
@@ -213,10 +232,28 @@ private fun GridMatConfiguratorScreen(
             }
         }
         if (rendered != null) {
-            previewBitmap = rendered
+            val (newBmp, newHash) = rendered
+            val oldBmp = previousRawBitmap
+            previousRawBitmap = newBmp
+            previewBitmap = newBmp.asImageBitmap()
+            lastPreviewHash = newHash
+            if (oldBmp != null && oldBmp !== newBmp && !oldBmp.isRecycled) {
+                oldBmp.recycle()
+            }
         }
     }
 
+    val activePaletteInfo = palettes.firstOrNull { it.id == prefs.paletteId }
+    val activeSwatchColor = remember(activePaletteInfo?.surfaceHex) {
+        val hex = activePaletteInfo?.surfaceHex?.removePrefix("#") ?: "1F4A3C"
+        try {
+            Color(android.graphics.Color.parseColor("#$hex"))
+        } catch (_: IllegalArgumentException) {
+            Color(0xFF1F4A3C)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -725,6 +762,64 @@ private fun GridMatConfiguratorScreen(
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    // Centered transparent glassmorphism live-update popup (zero history kept).
+    AnimatedVisibility(
+        visible = showGlassHud,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier.align(Alignment.Center),
+    ) {
+        val glassFill = Brush.linearGradient(
+            colors = listOf(
+                Color(0xD81B2028),
+                Color(0xB8141820),
+            )
+        )
+        val glassRim = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.62f),
+                Color.White.copy(alpha = 0.16f),
+            )
+        )
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(glassFill)
+                .border(width = 1.dp, brush = glassRim, shape = RoundedCornerShape(22.dp))
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(activeSwatchColor)
+                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "GRIDMAT · LIVE UPDATE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.78f),
+                )
+                Text(
+                    text = activePaletteInfo?.name ?: prefs.paletteId,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+                Text(
+                    text = "${realW}×${realH} · 0 old versions saved",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.72f),
+                )
+            }
+        }
+    }
     }
 }
 

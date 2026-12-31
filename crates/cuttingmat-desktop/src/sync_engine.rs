@@ -8,12 +8,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cuttingmat_core::{
     compute_state_hash, encode_bmp, encode_png, next_local_midnight_utc_secs, render, AppMode,
-    DisplayGeometry, MatConfig, RuntimeState,
+    DisplayGeometry, GlassHudInfo, MatConfig, RuntimeState,
 };
 use rayon::prelude::*;
 use thiserror::Error;
 
-use crate::cache::write_wallpaper_atomic;
+use crate::cache::{prune_stale_cache_files, write_wallpaper_atomic};
 use crate::debounce::{
     FlushBatch, TrailingDebouncer, DEFAULT_DEBOUNCE_WINDOW, DEFAULT_MAX_DEBOUNCE_WAIT,
 };
@@ -107,6 +107,7 @@ pub struct SyncEngineConfig {
     pub low_power_mode: bool,
     pub rotate_slots: bool,
     pub use_bmp: bool,
+    pub show_hud_on_update: bool,
 }
 
 impl Default for SyncEngineConfig {
@@ -120,6 +121,7 @@ impl Default for SyncEngineConfig {
             low_power_mode: false,
             rotate_slots: cfg!(target_os = "macos"),
             use_bmp: cfg!(target_os = "windows"),
+            show_hud_on_update: false,
         }
     }
 }
@@ -156,7 +158,10 @@ pub struct SyncEngine<P: DisplayProvider, A: WallpaperApplier> {
     telemetry: TelemetryRecorder,
     slot_rotator: MacOsSlotRotator,
     dark_mode_query: Option<Box<dyn Fn() -> bool + Send>>,
+    hud_notifier: Option<HudNotifier>,
 }
+
+type HudNotifier = Box<dyn Fn(&GlassHudInfo) + Send>;
 
 impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
     /// Creates a new synchronization engine.
@@ -180,7 +185,14 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
             telemetry,
             slot_rotator: MacOsSlotRotator::new(),
             dark_mode_query: None,
+            hud_notifier: None,
         }
+    }
+
+    /// Attaches a HUD notifier callback invoked when a live wallpaper update is applied.
+    pub fn with_hud_notifier(mut self, notifier: impl Fn(&GlassHudInfo) + Send + 'static) -> Self {
+        self.hud_notifier = Some(Box::new(notifier));
+        self
     }
 
     /// Attaches a config file path reloaded on [`DisplayEvent::ConfigReloaded`].
@@ -284,12 +296,29 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
             .retain(|id, _| displays.iter().any(|d| &d.monitor_id == id));
 
         let mut pending: Vec<(DisplayGeometry, [u8; 32])> = Vec::new();
+        let mut active_filenames: Vec<String> = Vec::with_capacity(displays.len());
+        let active_ext = if self.engine_cfg.use_bmp {
+            "bmp"
+        } else {
+            "png"
+        };
         for display in displays {
             match compute_state_hash(&display, &effective_cfg, &runtime) {
                 Ok(hash) => {
                     if !batch.force_reapply
                         && self.last_applied_hashes.get(&display.monitor_id) == Some(&hash)
                     {
+                        if let Some(slot) = self.slot_rotator.active_slot(&display.monitor_id) {
+                            active_filenames.push(format!(
+                                "mat_{}_{slot}.png",
+                                anonymize_monitor_id(&display.monitor_id)
+                            ));
+                        } else {
+                            active_filenames.push(format!(
+                                "mat_{}.{active_ext}",
+                                anonymize_monitor_id(&display.monitor_id)
+                            ));
+                        }
                         report.cache_hits += 1;
                         self.telemetry.record(SyncEventRecord::sanitized(
                             &event_kind,
@@ -324,12 +353,14 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
         if pending.is_empty() {
             if report.failures == 0 && !config_warning {
                 self.degraded_status = None;
+                let _ = prune_stale_cache_files(&self.cache_dir, &active_filenames);
             }
             return report;
         }
 
         let cfg_snapshot = effective_cfg;
         let use_bmp = self.engine_cfg.use_bmp;
+        let mut primary_hud_info: Option<GlassHudInfo> = None;
         let rendered_results: Vec<Result<PreparedRender, Box<(DisplayGeometry, String)>>> =
             if pending.len() >= 2 {
                 pending
@@ -449,6 +480,12 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
                         &self.cache_dir,
                     );
                 }
+                active_filenames.push(filename);
+                if primary_hud_info.is_none() {
+                    primary_hud_info =
+                        GlassHudInfo::from_config(&display, &cfg_snapshot, &runtime, render_ms)
+                            .ok();
+                }
                 report.applied += 1;
                 self.telemetry.record(SyncEventRecord::sanitized(
                     &event_kind,
@@ -480,6 +517,12 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
 
         if report.failures == 0 && !config_warning {
             self.degraded_status = None;
+            let _ = prune_stale_cache_files(&self.cache_dir, &active_filenames);
+        }
+        if report.applied > 0 && self.engine_cfg.show_hud_on_update {
+            if let (Some(notifier), Some(info)) = (&self.hud_notifier, &primary_hud_info) {
+                notifier(info);
+            }
         }
         report
     }

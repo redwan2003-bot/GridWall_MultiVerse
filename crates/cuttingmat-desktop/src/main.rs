@@ -16,12 +16,23 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("--hud-auto") => match cuttingmat_desktop::ui::run_glass_hud_popup() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!(
+                    "gridmat-hud error: {}",
+                    cuttingmat_desktop::redact_pii(&err)
+                );
+                ExitCode::FAILURE
+            }
+        },
         Some("--help" | "-h") => {
             println!(
                 "cuttingmat-desktop {}\n\n\
                  USAGE:\n  \
                    cuttingmat-desktop [--daemon]    Run event-driven display-sync daemon\n  \
                    cuttingmat-desktop --settings    Open standalone settings & calibration UI\n  \
+                   cuttingmat-desktop --hud-auto    Show centered glassmorphism update popup\n  \
                    cuttingmat-desktop --version     Print version\n  \
                    cuttingmat-desktop --help        Print help",
                 cuttingmat_core::core_version()

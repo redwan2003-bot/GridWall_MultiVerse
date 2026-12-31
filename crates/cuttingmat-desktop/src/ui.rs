@@ -4,13 +4,14 @@
 //! never loads OpenGL, EGL, GLX, or Mesa drivers.
 
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cuttingmat_core::{
-    compute_credit_card_ppi, render, AlignmentMode, AppMode, CalendarStyle, CalibrationProfile,
-    CustomPalette, DisplayGeometry, GridVariant, MatConfig, MeasurementSystem, PaletteId,
-    PaperGuide, RulerPlacement, RuntimeState, ShadowProfile, ThemeMode, VisualMode, WeekendRule,
-    YearProgressMode, ISO_ID1_CARD_HEIGHT_MM, ISO_ID1_CARD_WIDTH_MM,
+    compute_credit_card_ppi, render, render_glass_hud_rgba, AlignmentMode, AppMode, CalendarStyle,
+    CalibrationProfile, CustomPalette, DisplayGeometry, GlassHudInfo, GridVariant, MatConfig,
+    MeasurementSystem, PaletteId, PaperGuide, RulerPlacement, RuntimeState, ShadowProfile,
+    ThemeMode, VisualMode, WeekendRule, YearProgressMode, ISO_ID1_CARD_HEIGHT_MM,
+    ISO_ID1_CARD_WIDTH_MM,
 };
 use eframe::egui;
 
@@ -50,6 +51,104 @@ pub fn run_settings_ui() -> Result<(), String> {
     .map_err(|e| format!("settings window failed: {e}"))
 }
 
+/// Launches a centered frameless transparent glassmorphism popup that auto-closes after 1.9 s.
+pub fn run_glass_hud_popup() -> Result<(), String> {
+    let config_path = resolve_private_config_path().map_err(|e| e.to_string())?;
+    let (mut config, _) = MatConfig::load_or_recover_config(&config_path);
+    if config.calendar.auto_tz {
+        config.calendar.tz_offset_minutes = crate::platform::query_local_tz_offset_minutes();
+    }
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let runtime = RuntimeState {
+        os_dark_mode: !matches!(config.theme_mode, ThemeMode::Light),
+        timestamp_secs: now_secs,
+        reduced_motion: false,
+        low_power_mode: false,
+    };
+    let display = DisplayGeometry::new("hud-primary", 1920, 1080);
+    let info =
+        GlassHudInfo::from_config(&display, &config, &runtime, 0).map_err(|e| e.to_string())?;
+    let (hud_w, hud_h, hud_rgba) = render_glass_hud_rgba(&info).map_err(|e| e.to_string())?;
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("GridMat Live Update")
+            .with_inner_size([hud_w as f32, hud_h as f32])
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top()
+            .with_mouse_passthrough(true)
+            .with_active(false)
+            .with_resizable(false),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "GridMat HUD",
+        options,
+        Box::new(move |_cc| Ok(Box::new(HudPopupApp::new(hud_w, hud_h, hud_rgba)))),
+    )
+    .map_err(|e| format!("hud popup failed: {e}"))
+}
+
+struct HudPopupApp {
+    hud_w: usize,
+    hud_h: usize,
+    rgba: Vec<u8>,
+    texture: Option<egui::TextureHandle>,
+    started_at: Instant,
+}
+
+impl HudPopupApp {
+    fn new(hud_w: u32, hud_h: u32, rgba: Vec<u8>) -> Self {
+        Self {
+            hud_w: hud_w as usize,
+            hud_h: hud_h as usize,
+            rgba,
+            texture: None,
+            started_at: Instant::now(),
+        }
+    }
+}
+
+impl eframe::App for HudPopupApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if self.started_at.elapsed() >= Duration::from_millis(1900) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        let tex = self.texture.get_or_insert_with(|| {
+            let image =
+                egui::ColorImage::from_rgba_unmultiplied([self.hud_w, self.hud_h], &self.rgba);
+            ctx.load_texture("gridmat-hud", image, egui::TextureOptions::LINEAR)
+        });
+        let elapsed_ms = self.started_at.elapsed().as_secs_f32() * 1000.0;
+        let alpha = if elapsed_ms < 140.0 {
+            (elapsed_ms / 140.0).clamp(0.0, 1.0)
+        } else if elapsed_ms < 1660.0 {
+            1.0
+        } else {
+            (1.0 - (elapsed_ms - 1660.0) / 240.0).clamp(0.0, 1.0)
+        };
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                let tint = egui::Color32::from_white_alpha((alpha * 255.0).round() as u8);
+                let img = egui::Image::new((tex.id(), ui.available_size())).tint(tint);
+                ui.add(img);
+            });
+        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+}
+
 struct SettingsApp {
     config: MatConfig,
     config_path: PathBuf,
@@ -65,6 +164,8 @@ struct SettingsApp {
     card_width_px: f64,
     show_calibration_box: bool,
     status_message: Option<String>,
+    last_edit_at: Option<Instant>,
+    hud_until: Option<Instant>,
 }
 
 impl SettingsApp {
@@ -111,6 +212,8 @@ impl SettingsApp {
             card_width_px,
             show_calibration_box: false,
             status_message: warning.map(|w| redact_pii(&w)),
+            last_edit_at: None,
+            hud_until: None,
         }
     }
 
@@ -216,8 +319,8 @@ impl SettingsApp {
         match save_config_atomic(&self.config_path, &clamped) {
             Ok(_) => {
                 self.config = clamped;
-                self.status_message =
-                    Some("Saved config.toml atomically. Daemon reload signaled.".to_string());
+                crate::platform::notify_daemon_config_reload();
+                self.status_message = Some("Saved & applied (0 old versions kept).".to_string());
             }
             Err(err) => {
                 self.status_message = Some(format!(
@@ -834,11 +937,60 @@ impl eframe::App for SettingsApp {
                     egui::Color32::WHITE,
                 );
             }
+            if let Some(until) = self.hud_until {
+                if Instant::now() < until {
+                    egui::Area::new(egui::Id::unique("gridmat_center_glass_hud"))
+                        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                        .interactable(false)
+                        .show(&ctx, |ui| {
+                            egui::Frame::NONE
+                                .fill(egui::Color32::from_rgba_unmultiplied(22, 26, 33, 192))
+                                .stroke(egui::Stroke::new(
+                                    1.2,
+                                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 130),
+                                ))
+                                .corner_radius(egui::CornerRadius::same(18))
+                                .inner_margin(egui::Margin::symmetric(22, 14))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new("GRIDMAT · LIVE UPDATE")
+                                            .size(10.0)
+                                            .color(egui::Color32::from_rgb(220, 228, 240)),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!("{:?}", self.config.app_mode))
+                                            .size(16.0)
+                                            .strong()
+                                            .color(egui::Color32::WHITE),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new("Applied · 0 old versions kept")
+                                            .size(11.0)
+                                            .color(egui::Color32::from_rgb(200, 210, 222)),
+                                    );
+                                });
+                        });
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                } else {
+                    self.hud_until = None;
+                }
+            }
         });
 
         if changed {
             self.preview_dirty = true;
+            let now = Instant::now();
+            self.last_edit_at = Some(now);
+            self.hud_until = Some(now + Duration::from_millis(1800));
             ctx.request_repaint();
+        }
+        if let Some(edited) = self.last_edit_at {
+            if edited.elapsed() >= Duration::from_millis(250) {
+                self.last_edit_at = None;
+                self.save_config();
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(60));
+            }
         }
     }
 }

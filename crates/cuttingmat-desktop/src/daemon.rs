@@ -191,6 +191,7 @@ pub fn run_daemon() -> Result<(), DaemonError> {
         let compositor = detect_compositor();
         let engine_cfg = SyncEngineConfig {
             os_dark_mode: query_linux_dark_mode(),
+            show_hud_on_update: true,
             ..SyncEngineConfig::default()
         };
 
@@ -231,7 +232,8 @@ pub fn run_daemon() -> Result<(), DaemonError> {
         let mut engine =
             SyncEngine::new(provider, applier, cache_dir, config, engine_cfg, telemetry)
                 .with_config_path(config_path)
-                .with_dark_mode_query(query_linux_dark_mode);
+                .with_dark_mode_query(query_linux_dark_mode)
+                .with_hud_notifier(crate::platform::trigger_desktop_glass_hud);
 
         // Initial pass on startup.
         let _ = engine.reconcile_once(DisplayEvent::ForceReapply, true);
@@ -253,6 +255,7 @@ pub fn run_daemon() -> Result<(), DaemonError> {
         }
         let engine_cfg = SyncEngineConfig {
             os_dark_mode: query_macos_dark_mode(),
+            show_hud_on_update: true,
             ..SyncEngineConfig::default()
         };
         let mut engine = SyncEngine::new(
@@ -264,7 +267,8 @@ pub fn run_daemon() -> Result<(), DaemonError> {
             telemetry,
         )
         .with_config_path(config_path)
-        .with_dark_mode_query(query_macos_dark_mode);
+        .with_dark_mode_query(query_macos_dark_mode)
+        .with_hud_notifier(crate::platform::trigger_desktop_glass_hud);
 
         let worker = std::thread::Builder::new()
             .name("gridmat-sync-engine".to_string())
@@ -298,6 +302,7 @@ pub fn run_daemon() -> Result<(), DaemonError> {
             };
         let engine_cfg = SyncEngineConfig {
             os_dark_mode: query_windows_dark_mode(),
+            show_hud_on_update: true,
             ..SyncEngineConfig::default()
         };
         let mut engine = SyncEngine::new(
@@ -309,7 +314,8 @@ pub fn run_daemon() -> Result<(), DaemonError> {
             telemetry,
         )
         .with_config_path(config_path)
-        .with_dark_mode_query(query_windows_dark_mode);
+        .with_dark_mode_query(query_windows_dark_mode)
+        .with_hud_notifier(crate::platform::trigger_desktop_glass_hud);
         let _ = engine.reconcile_once(DisplayEvent::ForceReapply, true);
         engine.run_event_loop(rx);
         Ok(())

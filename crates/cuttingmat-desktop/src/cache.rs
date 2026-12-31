@@ -337,7 +337,41 @@ pub fn remove_cache_file_safe(cache_dir: &Path, filename: &str) -> Result<(), Ca
     }
 }
 
-/// Saves a [`MatConfig`] atomically to `config_path` (TOML format, `0700` parent dir).
+/// Removes stale wallpaper versions (`mat_*.png`/`.bmp`) and orphaned temp files
+/// (`.tmp_*`, `.gridmat-*`) inside `cache_dir` that are not listed in `keep_filenames`.
+///
+/// Never follows symlinks and never touches subdirectories such as `logs/`.
+pub fn prune_stale_cache_files(cache_dir: &Path, keep_filenames: &[String]) -> usize {
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() || !ft.is_file() {
+            continue;
+        }
+        let name_os = entry.file_name();
+        let Some(name) = name_os.to_str() else {
+            continue;
+        };
+        if keep_filenames.iter().any(|k| k == name) {
+            continue;
+        }
+        let is_old_wallpaper =
+            name.starts_with("mat_") && (name.ends_with(".png") || name.ends_with(".bmp"));
+        let is_temp = name.starts_with(".tmp_") || name.starts_with(".gridmat-");
+        if (is_old_wallpaper || is_temp) && fs::remove_file(entry.path()).is_ok() {
+            removed = removed.saturating_add(1);
+        }
+    }
+    removed
+}
+
+/// Saves a [`MatConfig`] atomically to `config_path` (TOML format, `0700` parent dir)
+/// and removes any stale `<filename>.bak` or `.tmp_*` files left from earlier updates.
 pub fn save_config_atomic(config_path: &Path, config: &MatConfig) -> Result<PathBuf, CacheError> {
     let parent = config_path
         .parent()
@@ -348,7 +382,18 @@ pub fn save_config_atomic(config_path: &Path, config: &MatConfig) -> Result<Path
         .ok_or_else(|| CacheError::InvalidFilename(config_path.display().to_string()))?;
     let clamped = config.clamped();
     let toml_text = serialize_config_toml(&clamped)?;
-    write_wallpaper_atomic(parent, filename, toml_text.as_bytes())
+    let persisted = write_wallpaper_atomic(parent, filename, toml_text.as_bytes())?;
+
+    // Purge previous backup / temp versions so updates never bloat disk storage.
+    let bak_name = format!("{filename}.bak");
+    let bak_path = parent.join(&bak_name);
+    if let Ok(meta) = fs::symlink_metadata(&bak_path) {
+        if meta.file_type().is_file() && !meta.file_type().is_symlink() {
+            let _ = fs::remove_file(&bak_path);
+        }
+    }
+    let _ = prune_stale_cache_files(parent, &[filename.to_string()]);
+    Ok(persisted)
 }
 
 /// Serializes a [`MatConfig`] into canonical TOML compatible with [`MatConfig::from_toml_bytes`].
@@ -640,5 +685,35 @@ pub(crate) mod tests {
         let raw = fs::read(&cfg_path).expect("read saved config");
         let parsed = MatConfig::from_toml_bytes(&raw).expect("parse saved TOML");
         assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn prunes_previous_versions_and_stale_bak_on_update() {
+        let dir = PrivateTestDir::new("prune");
+        let keep = "mat_active123456.bmp".to_string();
+        fs::write(dir.path.join(&keep), b"NEW").expect("write active");
+        fs::write(dir.path.join("mat_old000000000.bmp"), b"OLD").expect("write old bmp");
+        fs::write(dir.path.join("mat_old000000000_a.png"), b"OLD").expect("write old png");
+        fs::write(dir.path.join(".tmp_leftover.bmp"), b"TMP").expect("write tmp");
+        fs::write(dir.path.join(".gridmat-stale.tmp"), b"TMP").expect("write gridmat tmp");
+        let logs_dir = dir.path.join("logs");
+        fs::create_dir_all(&logs_dir).expect("create logs dir");
+        fs::write(logs_dir.join("telemetry.jsonl"), b"{}\n").expect("write log");
+
+        let removed = prune_stale_cache_files(&dir.path, std::slice::from_ref(&keep));
+        assert_eq!(removed, 4);
+        assert!(dir.path.join(&keep).exists());
+        assert!(!dir.path.join("mat_old000000000.bmp").exists());
+        assert!(!dir.path.join("mat_old000000000_a.png").exists());
+        assert!(!dir.path.join(".tmp_leftover.bmp").exists());
+        assert!(!dir.path.join(".gridmat-stale.tmp").exists());
+        assert!(logs_dir.join("telemetry.jsonl").exists());
+
+        let cfg_path = dir.path.join("config.toml");
+        let bak_path = dir.path.join("config.toml.bak");
+        fs::write(&bak_path, b"corrupt-old").expect("write bak");
+        save_config_atomic(&cfg_path, &MatConfig::default()).expect("save config");
+        assert!(cfg_path.exists());
+        assert!(!bak_path.exists());
     }
 }

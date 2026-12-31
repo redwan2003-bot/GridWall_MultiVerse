@@ -198,7 +198,7 @@ pub mod native {
     use std::ffi::c_void;
     use std::path::Path;
     use std::ptr;
-    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
     use std::sync::{mpsc, Mutex, Once, OnceLock};
     use std::thread::JoinHandle;
 
@@ -215,6 +215,22 @@ pub mod native {
 
     const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
     const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+    const WS_EX_TOPMOST: u32 = 0x0000_0008;
+    const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
+    const WS_EX_LAYERED: u32 = 0x0008_0000;
+    const WS_POPUP: u32 = 0x8000_0000;
+    const SW_SHOWNOACTIVATE: i32 = 4;
+    const HWND_BROADCAST: isize = 0xFFFF;
+    const PM_REMOVE: u32 = 0x0001;
+    const SM_CXSCREEN: i32 = 0;
+    const SM_CYSCREEN: i32 = 1;
+    const ULW_ALPHA: u32 = 0x0000_0002;
+    const AC_SRC_OVER: u8 = 0;
+    const AC_SRC_ALPHA: u8 = 1;
+    const DIB_RGB_COLORS: u32 = 0;
+    const BI_RGB: u32 = 0;
+    const FILE_NOTIFY_CHANGE_CONFIG: u32 = 0x0019; // FILE_NAME | SIZE | LAST_WRITE
+    const INVALID_HANDLE_VALUE: isize = -1;
     const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
     const WM_DESTROY: u32 = 0x0002;
     const WM_CLOSE: u32 = 0x0010;
@@ -309,6 +325,50 @@ pub mod native {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Size {
+        cx: i32,
+        cy: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct BlendFunction {
+        blend_op: u8,
+        blend_flags: u8,
+        source_constant_alpha: u8,
+        alpha_format: u8,
+    }
+
+    #[repr(C)]
+    struct BitmapInfoHeader {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+
+    #[repr(C)]
+    struct BitmapInfo {
+        bmi_header: BitmapInfoHeader,
+        bmi_colors: [u32; 1],
+    }
+
+    #[repr(C)]
     struct WndClassW {
         style: u32,
         lpfn_wnd_proc: extern "system" fn(isize, u32, usize, isize) -> isize,
@@ -364,13 +424,30 @@ pub mod native {
             param: *mut c_void,
         ) -> isize;
         fn DestroyWindow(hwnd: isize) -> i32;
+        fn ShowWindow(hwnd: isize, cmd_show: i32) -> i32;
         fn PostMessageW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> i32;
+        fn SendNotifyMessageW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> i32;
         fn PostQuitMessage(exit_code: i32);
         fn DefWindowProcW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
         fn GetMessageW(msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
+        fn PeekMessageW(msg: *mut Msg, hwnd: isize, min: u32, max: u32, remove: u32) -> i32;
         fn TranslateMessage(msg: *const Msg) -> i32;
         fn DispatchMessageW(msg: *const Msg) -> isize;
         fn RegisterWindowMessageW(name: *const u16) -> u32;
+        fn GetSystemMetrics(index: i32) -> i32;
+        fn GetDC(hwnd: isize) -> isize;
+        fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+        fn UpdateLayeredWindow(
+            hwnd: isize,
+            hdc_dst: isize,
+            ppt_dst: *const Point,
+            psize: *const Size,
+            hdc_src: isize,
+            ppt_src: *const Point,
+            cr_key: u32,
+            pblend: *const BlendFunction,
+            dw_flags: u32,
+        ) -> i32;
         fn EnumDisplayMonitors(
             hdc: isize,
             clip: *const Rect,
@@ -430,8 +507,31 @@ pub mod native {
         daylight_bias: i32,
     }
 
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateCompatibleDC(hdc: isize) -> isize;
+        fn DeleteDC(hdc: isize) -> i32;
+        fn SelectObject(hdc: isize, obj: isize) -> isize;
+        fn DeleteObject(obj: isize) -> i32;
+        fn CreateDIBSection(
+            hdc: isize,
+            pbmi: *const BitmapInfo,
+            usage: u32,
+            ppv_bits: *mut *mut c_void,
+            h_section: isize,
+            offset: u32,
+        ) -> isize;
+    }
+
     #[link(name = "kernel32")]
     extern "system" {
+        fn FindFirstChangeNotificationW(
+            path_name: *const u16,
+            watch_subtree: i32,
+            notify_filter: u32,
+        ) -> isize;
+        fn FindNextChangeNotification(change_handle: isize) -> i32;
+        fn FindCloseChangeNotification(change_handle: isize) -> i32;
         fn GetTimeZoneInformation(lp_time_zone_information: *mut TimeZoneInformation) -> u32;
         fn CreateWaitableTimerExW(
             timer_attributes: *mut c_void,
@@ -476,13 +576,221 @@ pub mod native {
         fn CoTaskMemFree(pv: *mut c_void);
     }
 
-    type WinListenerChannel = (mpsc::Sender<DisplayEvent>, u32);
+    type WinListenerChannel = (mpsc::Sender<DisplayEvent>, u32, u32);
 
     static WIN_TX: OnceLock<Mutex<Option<WinListenerChannel>>> = OnceLock::new();
     static WIN_TIMER_REARM: AtomicIsize = AtomicIsize::new(0);
     static MONITOR_RECTS: OnceLock<Mutex<HashMap<String, WinRect>>> = OnceLock::new();
     static DPI_INIT: Once = Once::new();
+    static HUD_CLASS_INIT: Once = Once::new();
+    static HUD_GEN: AtomicU64 = AtomicU64::new(0);
     static COM_NEEDS_REINIT: AtomicBool = AtomicBool::new(false);
+
+    /// Broadcasts `"GridMatConfigReloaded"` to running daemon windows without blocking.
+    pub fn broadcast_windows_config_reload() {
+        let msg_name = utf16_nul("GridMatConfigReloaded");
+        // SAFETY: `msg_name` is a valid NUL-terminated UTF-16 string and `SendNotifyMessageW`
+        // queues the registered broadcast asynchronously.
+        unsafe {
+            let msg_id = RegisterWindowMessageW(msg_name.as_ptr());
+            if msg_id != 0 {
+                let _ = SendNotifyMessageW(HWND_BROADCAST, msg_id, 0, 0);
+            }
+        }
+    }
+
+    extern "system" fn hud_wnd_proc(
+        hwnd: isize,
+        msg: u32,
+        w_param: usize,
+        l_param: isize,
+    ) -> isize {
+        // SAFETY: Minimal click-through popup delegates all messages to default Win32 handler.
+        unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
+    }
+
+    /// Displays a transient centered transparent glassmorphism popup via `UpdateLayeredWindow`.
+    ///
+    /// Superseded automatically if another update arrives; frees all GDI/window handles on exit.
+    pub fn show_windows_glass_hud(info: cuttingmat_core::GlassHudInfo) {
+        let my_gen = HUD_GEN.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+        let _ = std::thread::Builder::new()
+            .name("gridmat-glass-hud".to_string())
+            .spawn(move || {
+                let Ok((hud_w, hud_h, bgra)) = cuttingmat_core::render_glass_hud_premul_bgra(&info)
+                else {
+                    return;
+                };
+                if HUD_GEN.load(Ordering::SeqCst) != my_gen {
+                    return;
+                }
+                let class_name = utf16_nul("GridMatGlassHudWnd");
+                HUD_CLASS_INIT.call_once(|| {
+                    let wc = WndClassW {
+                        style: 0,
+                        lpfn_wnd_proc: hud_wnd_proc,
+                        cb_cls_extra: 0,
+                        cb_wnd_extra: 0,
+                        h_instance: 0,
+                        h_icon: 0,
+                        h_cursor: 0,
+                        hbr_background: 0,
+                        lpsz_menu_name: ptr::null(),
+                        lpsz_class_name: class_name.as_ptr(),
+                    };
+                    // SAFETY: `wc` and `class_name` remain valid across `RegisterClassW`.
+                    unsafe {
+                        let _ = RegisterClassW(&wc);
+                    }
+                });
+
+                // SAFETY: Queries primary monitor dimensions for centering the HUD overlay.
+                let (scr_w, scr_h) = unsafe {
+                    (
+                        GetSystemMetrics(SM_CXSCREEN).max(1),
+                        GetSystemMetrics(SM_CYSCREEN).max(1),
+                    )
+                };
+                let win_x = (scr_w - hud_w as i32) / 2;
+                let win_y = (scr_h - hud_h as i32) / 2;
+
+                // SAFETY: Creates a click-through, non-activating, layered topmost popup window.
+                let hwnd = unsafe {
+                    CreateWindowExW(
+                        WS_EX_LAYERED
+                            | WS_EX_TRANSPARENT
+                            | WS_EX_TOPMOST
+                            | WS_EX_TOOLWINDOW
+                            | WS_EX_NOACTIVATE,
+                        class_name.as_ptr(),
+                        class_name.as_ptr(),
+                        WS_POPUP,
+                        win_x,
+                        win_y,
+                        hud_w as i32,
+                        hud_h as i32,
+                        0,
+                        0,
+                        0,
+                        ptr::null_mut(),
+                    )
+                };
+                if hwnd == 0 {
+                    return;
+                }
+
+                let bmi = BitmapInfo {
+                    bmi_header: BitmapInfoHeader {
+                        bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                        bi_width: hud_w as i32,
+                        bi_height: -(hud_h as i32), // top-down DIB
+                        bi_planes: 1,
+                        bi_bit_count: 32,
+                        bi_compression: BI_RGB,
+                        bi_size_image: (hud_w * hud_h * 4),
+                        bi_x_pels_per_meter: 0,
+                        bi_y_pels_per_meter: 0,
+                        bi_clr_used: 0,
+                        bi_clr_important: 0,
+                    },
+                    bmi_colors: [0],
+                };
+                let mut bits: *mut c_void = ptr::null_mut();
+                // SAFETY: Allocates screen DC, compatible memory DC, and top-down 32-bpp DIB.
+                let (screen_dc, mem_dc, hbmp) = unsafe {
+                    let sdc = GetDC(0);
+                    let mdc = CreateCompatibleDC(sdc);
+                    let bmp = CreateDIBSection(mdc, &bmi, DIB_RGB_COLORS, &mut bits, 0, 0);
+                    (sdc, mdc, bmp)
+                };
+                if mem_dc == 0 || hbmp == 0 || bits.is_null() {
+                    // SAFETY: Frees any partially created GDI/window handles cleanly.
+                    unsafe {
+                        if hbmp != 0 {
+                            let _ = DeleteObject(hbmp);
+                        }
+                        if mem_dc != 0 {
+                            let _ = DeleteDC(mem_dc);
+                        }
+                        if screen_dc != 0 {
+                            let _ = ReleaseDC(0, screen_dc);
+                        }
+                        let _ = DestroyWindow(hwnd);
+                    }
+                    return;
+                }
+
+                // SAFETY: `bits` holds exactly `hud_w * hud_h * 4` bytes matching `bgra.len()`.
+                let old_obj = unsafe {
+                    ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), bgra.len());
+                    let old = SelectObject(mem_dc, hbmp);
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    old
+                };
+
+                let pt_dst = Point { x: win_x, y: win_y };
+                let sz = Size {
+                    cx: hud_w as i32,
+                    cy: hud_h as i32,
+                };
+                let pt_src = Point { x: 0, y: 0 };
+
+                let started = std::time::Instant::now();
+                let fade_in_ms = 140.0f32;
+                let hold_ms = 1450.0f32;
+                let fade_out_ms = 240.0f32;
+                let total_ms = fade_in_ms + hold_ms + fade_out_ms;
+
+                while HUD_GEN.load(Ordering::SeqCst) == my_gen {
+                    let elapsed_ms = started.elapsed().as_secs_f32() * 1000.0;
+                    if elapsed_ms >= total_ms {
+                        break;
+                    }
+                    let alpha_f = if elapsed_ms < fade_in_ms {
+                        (elapsed_ms / fade_in_ms).clamp(0.0, 1.0)
+                    } else if elapsed_ms < fade_in_ms + hold_ms {
+                        1.0
+                    } else {
+                        (1.0 - (elapsed_ms - fade_in_ms - hold_ms) / fade_out_ms).clamp(0.0, 1.0)
+                    };
+                    let blend = BlendFunction {
+                        blend_op: AC_SRC_OVER,
+                        blend_flags: 0,
+                        source_constant_alpha: (alpha_f * 255.0).round() as u8,
+                        alpha_format: AC_SRC_ALPHA,
+                    };
+                    let mut msg = Msg {
+                        hwnd: 0,
+                        message: 0,
+                        w_param: 0,
+                        l_param: 0,
+                        time: 0,
+                        pt_x: 0,
+                        pt_y: 0,
+                    };
+                    // SAFETY: Updates layered popup alpha and drains queued messages non-blockingly.
+                    unsafe {
+                        let _ = UpdateLayeredWindow(
+                            hwnd, screen_dc, &pt_dst, &sz, mem_dc, &pt_src, 0, &blend, ULW_ALPHA,
+                        );
+                        while PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
+                            TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(16));
+                }
+
+                // SAFETY: Releases all GDI resources and destroys popup before thread exits.
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                    let _ = SelectObject(mem_dc, old_obj);
+                    let _ = DeleteObject(hbmp);
+                    let _ = DeleteDC(mem_dc);
+                    let _ = ReleaseDC(0, screen_dc);
+                }
+            });
+    }
 
     /// Queries the active Windows local UTC offset in minutes via `GetTimeZoneInformation`.
     pub fn query_windows_tz_offset_minutes() -> i32 {
@@ -513,13 +821,14 @@ pub mod native {
     }
 
     /// Guard that posts `WM_CLOSE` to the hidden top-level tool window, stops the
-    /// `CreateWaitableTimerExW` midnight timer thread, and joins both cleanly.
+    /// `CreateWaitableTimerExW` midnight timer and config-watcher threads, and joins all cleanly.
     pub struct WindowsListenerGuard {
         hwnd: isize,
         stop_event: isize,
         rearm_event: isize,
         join: Option<JoinHandle<()>>,
         timer_join: Option<JoinHandle<()>>,
+        config_watch_join: Option<JoinHandle<()>>,
     }
 
     impl Drop for WindowsListenerGuard {
@@ -537,6 +846,9 @@ pub mod native {
                 unsafe {
                     PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
                 }
+            }
+            if let Some(handle) = self.config_watch_join.take() {
+                let _ = handle.join();
             }
             if let Some(handle) = self.timer_join.take() {
                 let _ = handle.join();
@@ -737,6 +1049,54 @@ pub mod native {
         parse_edid_physical_mm(&buf[..len])
     }
 
+    fn spawn_config_dir_watcher(
+        tx: mpsc::Sender<DisplayEvent>,
+        stop_event: isize,
+    ) -> Option<JoinHandle<()>> {
+        let Ok(cfg_path) = crate::cache::resolve_private_config_path() else {
+            return None;
+        };
+        let parent = cfg_path.parent()?.to_path_buf();
+        if std::fs::create_dir_all(&parent).is_err() {
+            return None;
+        }
+        let dir_w = utf16_nul(&parent.to_string_lossy());
+        // SAFETY: `dir_w` is a valid NUL-terminated UTF-16 path to an existing private folder.
+        let change_handle =
+            unsafe { FindFirstChangeNotificationW(dir_w.as_ptr(), 0, FILE_NOTIFY_CHANGE_CONFIG) };
+        if change_handle == 0 || change_handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+
+        std::thread::Builder::new()
+            .name("gridmat-config-watcher".to_string())
+            .spawn(move || {
+                let handles = [stop_event, change_handle];
+                loop {
+                    // SAFETY: Both handles remain live until this thread exits.
+                    let waited =
+                        unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+                    if waited == WAIT_OBJECT_0 + 1 {
+                        if tx.send(DisplayEvent::ConfigReloaded).is_err() {
+                            break;
+                        }
+                        // SAFETY: Rearms change notification handle cleanly after signaling.
+                        let ok = unsafe { FindNextChangeNotification(change_handle) };
+                        if ok == 0 {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                // SAFETY: Closes owned change notification handle once on thread exit.
+                unsafe {
+                    let _ = FindCloseChangeNotification(change_handle);
+                }
+            })
+            .ok()
+    }
+
     extern "system" fn wnd_proc(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize {
         if msg == WM_CLOSE {
             // SAFETY: Destroys our own listener window on shutdown so `WM_DESTROY` fires.
@@ -756,10 +1116,12 @@ pub mod native {
         }
         if let Some(lock) = WIN_TX.get() {
             if let Ok(guard) = lock.lock() {
-                if let Some((tx, taskbar_created_msg)) = guard.as_ref() {
+                if let Some((tx, taskbar_created_msg, config_reloaded_msg)) = guard.as_ref() {
                     let event = if *taskbar_created_msg != 0 && msg == *taskbar_created_msg {
                         COM_NEEDS_REINIT.store(true, Ordering::SeqCst);
                         Some(DisplayEvent::ForceReapply)
+                    } else if *config_reloaded_msg != 0 && msg == *config_reloaded_msg {
+                        Some(DisplayEvent::ConfigReloaded)
                     } else {
                         match msg {
                             WM_DISPLAYCHANGE | WM_DPICHANGED => Some(DisplayEvent::DisplayChanged),
@@ -813,15 +1175,22 @@ pub mod native {
     ) -> Result<WindowsListenerGuard, SyncError> {
         ensure_per_monitor_dpi_aware();
         let taskbar_msg_name = utf16_nul("TaskbarCreated");
-        // SAFETY: `taskbar_msg_name` is a valid NUL-terminated UTF-16 string.
-        let taskbar_created_msg = unsafe { RegisterWindowMessageW(taskbar_msg_name.as_ptr()) };
+        let reload_msg_name = utf16_nul("GridMatConfigReloaded");
+        // SAFETY: Both message names are valid NUL-terminated UTF-16 strings.
+        let (taskbar_created_msg, config_reloaded_msg) = unsafe {
+            (
+                RegisterWindowMessageW(taskbar_msg_name.as_ptr()),
+                RegisterWindowMessageW(reload_msg_name.as_ptr()),
+            )
+        };
 
         let cell = WIN_TX.get_or_init(|| Mutex::new(None));
         let timer_tx = tx.clone();
+        let watch_tx = tx.clone();
         *cell
             .lock()
             .map_err(|_| SyncError::EnumerationFailed("Win32 listener lock poisoned".into()))? =
-            Some((tx, taskbar_created_msg));
+            Some((tx, taskbar_created_msg, config_reloaded_msg));
 
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<isize, String>>(1);
 
@@ -908,6 +1277,11 @@ pub mod native {
         } else {
             None
         };
+        let config_watch_join = if stop_event != 0 {
+            spawn_config_dir_watcher(watch_tx, stop_event)
+        } else {
+            None
+        };
 
         Ok(WindowsListenerGuard {
             hwnd,
@@ -915,6 +1289,7 @@ pub mod native {
             rearm_event,
             join: Some(join),
             timer_join,
+            config_watch_join,
         })
     }
 
