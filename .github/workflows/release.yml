@@ -58,6 +58,12 @@ jobs:
           target/${{ matrix.target }}/release/gridmat render \
             --width 256 --height 256 --mode flat --palette green \
             --output out/AppDir/gridmat.png
+          mkdir -p out/AppDir/usr/share/icons/hicolor/256x256/apps out/AppDir/usr/share/applications
+          chmod 0644 out/AppDir/gridmat.png out/AppDir/gridmat.desktop
+          cp out/AppDir/gridmat.png out/AppDir/usr/share/icons/hicolor/256x256/apps/gridmat.png
+          cp out/AppDir/gridmat.desktop out/AppDir/usr/share/applications/gridmat.desktop
+          chmod 0644 out/AppDir/usr/share/icons/hicolor/256x256/apps/gridmat.png out/AppDir/usr/share/applications/gridmat.desktop
+          chmod 0755 out/AppDir out/AppDir/usr out/AppDir/usr/bin out/AppDir/AppRun out/AppDir/usr/bin/gridmat out/AppDir/usr/bin/cuttingmat-desktop
           ln -sf gridmat.png out/AppDir/.DirIcon
           tar -czf "gridmat-linux-${{ matrix.arch }}.tar.gz" \
             -C out/AppDir/usr/bin gridmat cuttingmat-desktop \

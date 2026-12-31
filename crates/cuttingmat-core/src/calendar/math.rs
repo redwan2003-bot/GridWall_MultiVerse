@@ -387,7 +387,7 @@ pub fn parse_tzif_offset_minutes(data: &[u8], unix_secs: i64) -> Option<i32> {
         .checked_add(v1_isut)?;
 
     let v2_hdr = 44usize.checked_add(v1_data_len)?;
-    let use_v2 = matches!(data.get(4).copied(), Some(b'2' | b'3' | b'4'))
+    let use_v2 = matches!(data.get(4).copied(), Some(b'2'..=b'4'))
         && data.get(v2_hdr..v2_hdr.checked_add(4)?) == Some(b"TZif");
 
     let (hdr, time_size) = if use_v2 {
