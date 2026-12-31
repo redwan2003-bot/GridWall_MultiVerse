@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use rayon::prelude::*;
 use tiny_skia::{LineCap, LineJoin, Paint, PathBuilder, PixmapMut, Stroke, StrokeDash, Transform};
 
 use crate::config::{
@@ -151,33 +152,62 @@ fn draw_grid_and_ticks(
 
     match cfg.grid_variant {
         GridVariant::Lines => {
-            // Minor half-cell hairlines (strictly 1px exact pixel index, zero subpixel bleed)
+            if w == 0 || h == 0 || y0 > y1 || y1 >= h {
+                return;
+            }
+            let mut minor_xs = Vec::with_capacity(layout.cols as usize);
             for c in 0..layout.cols {
                 let mx = snap_hairline(gx + (c as f64 + 0.5) * layout.cell_px_x_f64).floor() as i64;
                 if mx > x0 as i64 && mx < x1 as i64 {
-                    blend_vline(pixels, w, h, mx as usize, y0, y1, palette.minor);
+                    minor_xs.push(mx as usize);
                 }
             }
-            for r in 0..layout.rows {
-                let my = snap_hairline(gy + (r as f64 + 0.5) * layout.cell_px_y_f64).floor() as i64;
-                if my > y0 as i64 && my < y1 as i64 {
-                    blend_hline(pixels, w, h, x0, x1, my as usize, palette.minor);
-                }
-            }
-
-            // Interior major lines (strictly 1px exact pixel index)
+            let mut major_xs = Vec::with_capacity(layout.cols as usize);
             for c in 1..layout.cols {
                 let px = snap_hairline(gx + c as f64 * layout.cell_px_x_f64).floor() as i64;
                 if px > x0 as i64 && px < x1 as i64 {
-                    blend_vline(pixels, w, h, px as usize, y0, y1, palette.major);
+                    major_xs.push(px as usize);
                 }
             }
+            let span_h = y1 - y0 + 1;
+            let mut minor_y_flags = vec![false; span_h];
+            for r in 0..layout.rows {
+                let my = snap_hairline(gy + (r as f64 + 0.5) * layout.cell_px_y_f64).floor() as i64;
+                if my > y0 as i64 && my < y1 as i64 {
+                    minor_y_flags[my as usize - y0] = true;
+                }
+            }
+            let mut major_y_flags = vec![false; span_h];
             for r in 1..layout.rows {
                 let py = snap_hairline(gy + r as f64 * layout.cell_px_y_f64).floor() as i64;
                 if py > y0 as i64 && py < y1 as i64 {
-                    blend_hline(pixels, w, h, x0, x1, py as usize, palette.major);
+                    major_y_flags[py as usize - y0] = true;
                 }
             }
+
+            let row_bytes = w * 4;
+            let end_x = x1.min(w - 1);
+            let minor = palette.minor;
+            let major = palette.major;
+
+            // Preserve exact per-pixel blend order from vertical/horizontal passes in parallel.
+            pixels[y0 * row_bytes..(y1 + 1) * row_bytes]
+                .par_chunks_exact_mut(row_bytes)
+                .enumerate()
+                .for_each(|(ry, row)| {
+                    for &mx in &minor_xs {
+                        blend_row_pixel(row, mx, minor);
+                    }
+                    if minor_y_flags[ry] && x0 <= end_x {
+                        blend_row_span(row, x0, end_x, minor);
+                    }
+                    for &px in &major_xs {
+                        blend_row_pixel(row, px, major);
+                    }
+                    if major_y_flags[ry] && x0 <= end_x {
+                        blend_row_span(row, x0, end_x, major);
+                    }
+                });
         }
         GridVariant::Crosshairs => {
             let arm = ((layout.cell_px_x.min(layout.cell_px_y)) / 7).clamp(3, 8) as usize;
@@ -642,6 +672,33 @@ fn draw_debug_overlay(
     cache.draw_text(pixels, w, h, &line1, tx, ty1, 11.0, cyan);
     cache.draw_text(pixels, w, h, &line2, tx, ty2, 11.0, magenta);
     Ok(())
+}
+
+#[inline]
+fn blend_row_pixel(row: &mut [u8], x: usize, color: RgbaColor) {
+    let off = x * 4;
+    if color.a == 255 {
+        row[off..off + 4].copy_from_slice(&[color.r, color.g, color.b, 255]);
+    } else {
+        let blended =
+            RgbaColor::blend_over_opaque([row[off], row[off + 1], row[off + 2], 255], color);
+        row[off..off + 4].copy_from_slice(&blended);
+    }
+}
+
+#[inline]
+fn blend_row_span(row: &mut [u8], x0: usize, x1: usize, color: RgbaColor) {
+    if color.a == 255 {
+        let px = [color.r, color.g, color.b, 255];
+        for chunk in row[x0 * 4..(x1 + 1) * 4].chunks_exact_mut(4) {
+            chunk.copy_from_slice(&px);
+        }
+    } else {
+        for chunk in row[x0 * 4..(x1 + 1) * 4].chunks_exact_mut(4) {
+            let blended = RgbaColor::blend_over_opaque([chunk[0], chunk[1], chunk[2], 255], color);
+            chunk.copy_from_slice(&blended);
+        }
+    }
 }
 
 #[inline]

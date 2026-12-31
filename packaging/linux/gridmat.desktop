@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=GridMat
+GenericName=Procedural Cutting-Mat Wallpaper Engine
+Comment=Offline-first procedural cutting-mat wallpapers with auto display sync
+Exec=cuttingmat-desktop --settings
+Icon=gridmat
+Terminal=false
+Categories=Utility;Settings;DesktopSettings;
+Keywords=wallpaper;grid;cutting-mat;display;monitor;

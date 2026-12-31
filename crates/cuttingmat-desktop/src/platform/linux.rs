@@ -8,13 +8,13 @@ use std::process::{Child, Command, Stdio};
 use cuttingmat_core::{DisplayGeometry, SafeInsets};
 
 use crate::platform::{validate_canonical_cache_file, validate_monitor_id};
-use crate::sync_engine::{ApplyError, DisplayProvider, SyncError, WallpaperApplier};
+use crate::sync_engine::{ApplyError, SyncError, WallpaperApplier};
 
 #[cfg(target_os = "linux")]
 use std::sync::mpsc;
 
 #[cfg(target_os = "linux")]
-use crate::sync_engine::DisplayEvent;
+use crate::sync_engine::{DisplayEvent, DisplayProvider};
 
 /// Detected Linux desktop/compositor wallpaper backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,6 +349,7 @@ pub fn query_linux_dark_mode() -> bool {
 }
 
 /// Sanitizes an OS-provided output name into a valid monitor ID.
+#[cfg(target_os = "linux")]
 fn sanitize_os_output_name(raw: &str, fallback_index: usize) -> String {
     let filtered: String = raw
         .bytes()

@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+HERE="$(dirname "$(readlink -f "$0")")"
+
+case "${1:-}" in
+  render|diag|bench|palettes|help|--version|-V)
+    exec "$HERE/usr/bin/gridmat" "$@"
+    ;;
+  --cli)
+    shift
+    exec "$HERE/usr/bin/gridmat" "$@"
+    ;;
+  *)
+    exec "$HERE/usr/bin/cuttingmat-desktop" "$@"
+    ;;
+esac

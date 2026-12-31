@@ -25,7 +25,54 @@ pub const RPC_E_DISCONNECTED: u32 = 0x8001_0108;
 /// `CO_E_SERVER_STOPPED` emitted when the shell COM server terminates unexpectedly.
 pub const CO_E_SERVER_STOPPED: u32 = 0x8008_0005;
 
+/// `SPI_SETWORKAREA` sent via `WM_SETTINGCHANGE` when taskbar position/size/auto-hide changes.
+pub const SPI_SETWORKAREA: usize = 0x002F;
+
 const EDID_HEADER: [u8; 8] = [0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00];
+
+/// Classifies `WM_SETTINGCHANGE` `wParam` into work-area geometry change vs. theme change.
+pub fn classify_wm_settingchange(w_param: usize) -> DisplayEvent {
+    if w_param == SPI_SETWORKAREA {
+        DisplayEvent::DisplayChanged
+    } else {
+        DisplayEvent::ThemeChanged
+    }
+}
+
+/// Decodes `HKCU\...\Personalize\AppsUseLightTheme` (`0` = Dark, non-zero = Light).
+pub fn decode_apps_use_light_theme(dword: Option<u32>) -> bool {
+    dword.map(|v| v == 0).unwrap_or(true)
+}
+
+/// Extracts the HKLM `DISPLAY\<HwId>\<InstanceId>\Device Parameters` subkey from a
+/// Win32 `DISPLAY_DEVICEW.DeviceID` interface string (`\\?\DISPLAY#<HwId>#<Instance>#{guid}`).
+pub fn extract_display_reg_subkey(device_interface_id: &str) -> Option<String> {
+    let prefix = r"\\?\DISPLAY#";
+    if device_interface_id.len() <= prefix.len()
+        || !device_interface_id[..prefix.len()].eq_ignore_ascii_case(prefix)
+    {
+        return None;
+    }
+    let rest = &device_interface_id[prefix.len()..];
+    let mut parts = rest.split('#');
+    let hw_id = parts.next()?;
+    let instance_id = parts.next()?;
+
+    let is_safe_segment = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 128
+            && !s.contains("..")
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'&' | b'.'))
+    };
+
+    if !is_safe_segment(hw_id) || !is_safe_segment(instance_id) {
+        return None;
+    }
+    Some(format!(
+        r"SYSTEM\CurrentControlSet\Enum\DISPLAY\{hw_id}\{instance_id}\Device Parameters"
+    ))
+}
 
 /// Computes taskbar safe-area insets from Win32 `rcMonitor` and `rcWork` bounds.
 ///
@@ -130,19 +177,29 @@ impl Win32SyncHelper {
 
 #[cfg(target_os = "windows")]
 pub mod native {
+    use std::collections::HashMap;
     use std::ffi::c_void;
     use std::path::Path;
     use std::ptr;
-    use std::sync::{mpsc, Mutex, OnceLock};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Mutex, Once, OnceLock};
+    use std::thread::JoinHandle;
 
     use cuttingmat_core::DisplayGeometry;
 
-    use super::{compute_taskbar_insets, Win32SyncHelper, WinRect};
+    use super::{
+        classify_wm_settingchange, compute_taskbar_insets, decode_apps_use_light_theme,
+        extract_display_reg_subkey, parse_edid_physical_mm, Win32SyncHelper, WinRect,
+    };
     use crate::sync_engine::{
         ApplyError, DisplayEvent, DisplayProvider, SyncError, WallpaperApplier,
     };
 
-    const HWND_MESSAGE: isize = -3;
+    const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+    const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+    const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
+    const WM_DESTROY: u32 = 0x0002;
+    const WM_CLOSE: u32 = 0x0010;
     const WM_DISPLAYCHANGE: u32 = 0x007E;
     const WM_DPICHANGED: u32 = 0x02E0;
     const WM_SETTINGCHANGE: u32 = 0x001A;
@@ -150,10 +207,21 @@ pub mod native {
     const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
     const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
     const WTS_SESSION_UNLOCK: usize = 0x0008;
+    const NOTIFY_FOR_THIS_SESSION: u32 = 0;
+    const EDD_GET_DEVICE_INTERFACE_NAME: u32 = 0x0000_0001;
     const DWPOS_CENTER: i32 = 0;
     const COINIT_APARTMENTTHREADED: u32 = 0x2;
     const CLSCTX_ALL: u32 = 0x17;
     const MDT_EFFECTIVE_DPI: i32 = 0;
+
+    const HKEY_CURRENT_USER: isize = -2_147_483_647;
+    const HKEY_LOCAL_MACHINE: isize = -2_147_483_646;
+    const KEY_READ: u32 = 0x20019;
+    const REG_BINARY: u32 = 3;
+    const REG_DWORD: u32 = 4;
+
+    /// Type alias for the optional tray-icon constructor invoked on the Win32 message-pump thread.
+    pub type TrayFactory = Box<dyn FnOnce() -> Option<tray_icon::TrayIcon> + Send>;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -196,6 +264,16 @@ pub mod native {
     }
 
     #[repr(C)]
+    struct DisplayDeviceW {
+        cb: u32,
+        device_name: [u16; 32],
+        device_string: [u16; 128],
+        state_flags: u32,
+        device_id: [u16; 128],
+        device_key: [u16; 128],
+    }
+
+    #[repr(C)]
     struct Msg {
         hwnd: isize,
         message: u32,
@@ -228,9 +306,12 @@ pub mod native {
         set_wallpaper:
             unsafe extern "system" fn(*mut IDesktopWallpaper, *const u16, *const u16) -> i32,
         get_wallpaper: usize,
-        get_monitor_device_path_at: usize,
-        get_monitor_device_path_count: usize,
-        get_monitor_rect: usize,
+        get_monitor_device_path_at:
+            unsafe extern "system" fn(*mut IDesktopWallpaper, u32, *mut *mut u16) -> i32,
+        get_monitor_device_path_count:
+            unsafe extern "system" fn(*mut IDesktopWallpaper, *mut u32) -> i32,
+        get_monitor_rect:
+            unsafe extern "system" fn(*mut IDesktopWallpaper, *const u16, *mut Rect) -> i32,
         set_background_color: usize,
         get_background_color: usize,
         set_position: unsafe extern "system" fn(*mut IDesktopWallpaper, i32) -> i32,
@@ -258,6 +339,9 @@ pub mod native {
             instance: isize,
             param: *mut c_void,
         ) -> isize;
+        fn DestroyWindow(hwnd: isize) -> i32;
+        fn PostMessageW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> i32;
+        fn PostQuitMessage(exit_code: i32);
         fn DefWindowProcW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
         fn GetMessageW(msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
         fn TranslateMessage(msg: *const Msg) -> i32;
@@ -269,7 +353,40 @@ pub mod native {
             proc: extern "system" fn(isize, isize, *mut Rect, isize) -> i32,
             data: isize,
         ) -> i32;
+        fn EnumDisplayDevicesW(
+            device: *const u16,
+            dev_num: u32,
+            display_device: *mut DisplayDeviceW,
+            flags: u32,
+        ) -> i32;
         fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfoExW) -> i32;
+        fn SetProcessDpiAwarenessContext(value: isize) -> i32;
+    }
+
+    #[link(name = "wtsapi32")]
+    extern "system" {
+        fn WTSRegisterSessionNotification(hwnd: isize, dw_flags: u32) -> i32;
+        fn WTSUnRegisterSessionNotification(hwnd: isize) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegOpenKeyExW(
+            hkey: isize,
+            sub_key: *const u16,
+            options: u32,
+            sam_desired: u32,
+            result: *mut isize,
+        ) -> i32;
+        fn RegQueryValueExW(
+            hkey: isize,
+            value_name: *const u16,
+            reserved: *mut u32,
+            val_type: *mut u32,
+            data: *mut u8,
+            cb_data: *mut u32,
+        ) -> i32;
+        fn RegCloseKey(hkey: isize) -> i32;
     }
 
     #[link(name = "shcore")]
@@ -288,20 +405,184 @@ pub mod native {
             riid: *const Guid,
             ppv: *mut *mut c_void,
         ) -> i32;
+        fn CoTaskMemFree(pv: *mut c_void);
     }
 
-    static WIN_TX: OnceLock<Mutex<Option<(mpsc::Sender<DisplayEvent>, u32)>>> = OnceLock::new();
+    type WinListenerChannel = (mpsc::Sender<DisplayEvent>, u32);
+
+    static WIN_TX: OnceLock<Mutex<Option<WinListenerChannel>>> = OnceLock::new();
+    static MONITOR_RECTS: OnceLock<Mutex<HashMap<String, WinRect>>> = OnceLock::new();
+    static DPI_INIT: Once = Once::new();
+    static COM_NEEDS_REINIT: AtomicBool = AtomicBool::new(false);
+
+    /// Opts the process into Per-Monitor V2 DPI awareness so monitor rects and taskbar insets
+    /// are reported in true physical pixels under fractional scaling (125%/150%/175%).
+    fn ensure_per_monitor_dpi_aware() {
+        DPI_INIT.call_once(|| {
+            // SAFETY: Calling `SetProcessDpiAwarenessContext` with the documented sentinel
+            // `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2` (-4) is thread-safe and idempotent.
+            unsafe {
+                let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            }
+        });
+    }
+
+    /// Guard that posts `WM_CLOSE` to the hidden `HWND_MESSAGE` window and joins its thread.
+    pub struct WindowsListenerGuard {
+        hwnd: isize,
+        join: Option<JoinHandle<()>>,
+    }
+
+    impl Drop for WindowsListenerGuard {
+        fn drop(&mut self) {
+            if self.hwnd != 0 {
+                // SAFETY: Posting `WM_CLOSE` to a valid listener window triggers `DestroyWindow`
+                // and `PostQuitMessage(0)` on the owning thread so `GetMessageW` exits cleanly.
+                unsafe {
+                    PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
+                }
+            }
+            if let Some(handle) = self.join.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    fn utf16_nul(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn utf16_slice_to_string(buf: &[u16]) -> String {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..len])
+    }
+
+    /// Queries Windows app dark mode from `HKCU\...\Personalize\AppsUseLightTheme`.
+    pub fn query_windows_dark_mode() -> bool {
+        let subkey = utf16_nul(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        let value_name = utf16_nul("AppsUseLightTheme");
+        let mut hkey: isize = 0;
+        // SAFETY: `subkey` is NUL-terminated UTF-16 and `hkey` points to an initialized local.
+        let open_rc =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+        if open_rc != 0 || hkey == 0 {
+            return decode_apps_use_light_theme(None);
+        }
+
+        let mut val_type: u32 = 0;
+        let mut data = [0u8; 4];
+        let mut cb_data: u32 = 4;
+        // SAFETY: `hkey` was opened by `RegOpenKeyExW`; output buffers match `cb_data = 4`.
+        let query_rc = unsafe {
+            let rc = RegQueryValueExW(
+                hkey,
+                value_name.as_ptr(),
+                ptr::null_mut(),
+                &mut val_type,
+                data.as_mut_ptr(),
+                &mut cb_data,
+            );
+            RegCloseKey(hkey);
+            rc
+        };
+        if query_rc == 0 && val_type == REG_DWORD && cb_data == 4 {
+            decode_apps_use_light_theme(Some(u32::from_le_bytes(data)))
+        } else {
+            decode_apps_use_light_theme(None)
+        }
+    }
+
+    fn lookup_edid_mm_for_gdi_device(sz_device: &[u16]) -> Option<(f64, f64)> {
+        let mut dd = DisplayDeviceW {
+            cb: std::mem::size_of::<DisplayDeviceW>() as u32,
+            device_name: [0u16; 32],
+            device_string: [0u16; 128],
+            state_flags: 0,
+            device_id: [0u16; 128],
+            device_key: [0u16; 128],
+        };
+        // SAFETY: `dd.cb` is set to the exact struct size and `sz_device` is NUL-terminated.
+        let ok = unsafe {
+            EnumDisplayDevicesW(
+                sz_device.as_ptr(),
+                0,
+                &mut dd,
+                EDD_GET_DEVICE_INTERFACE_NAME,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let iface_id = utf16_slice_to_string(&dd.device_id);
+        let reg_subkey = extract_display_reg_subkey(&iface_id)?;
+        let subkey_w = utf16_nul(&reg_subkey);
+        let value_name = utf16_nul("EDID");
+
+        let mut hkey: isize = 0;
+        // SAFETY: `subkey_w` is NUL-terminated UTF-16 and `hkey` is an initialized local.
+        let open_rc = unsafe {
+            RegOpenKeyExW(
+                HKEY_LOCAL_MACHINE,
+                subkey_w.as_ptr(),
+                0,
+                KEY_READ,
+                &mut hkey,
+            )
+        };
+        if open_rc != 0 || hkey == 0 {
+            return None;
+        }
+
+        let mut val_type: u32 = 0;
+        let mut buf = [0u8; 256];
+        let mut cb_data: u32 = buf.len() as u32;
+        // SAFETY: `hkey` is valid; `buf` holds 256 bytes matching `cb_data`, and key is closed.
+        let query_rc = unsafe {
+            let rc = RegQueryValueExW(
+                hkey,
+                value_name.as_ptr(),
+                ptr::null_mut(),
+                &mut val_type,
+                buf.as_mut_ptr(),
+                &mut cb_data,
+            );
+            RegCloseKey(hkey);
+            rc
+        };
+        if query_rc != 0 || val_type != REG_BINARY {
+            return None;
+        }
+        let len = (cb_data as usize).min(buf.len());
+        parse_edid_physical_mm(&buf[..len])
+    }
 
     extern "system" fn wnd_proc(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize {
+        if msg == WM_CLOSE {
+            // SAFETY: Destroys our own listener window on shutdown so `WM_DESTROY` fires.
+            unsafe {
+                DestroyWindow(hwnd);
+            }
+            return 0;
+        }
+        if msg == WM_DESTROY {
+            // SAFETY: Unregisters WTS notification while `hwnd` is still valid, then ends the
+            // `GetMessageW` loop on the dedicated listener thread.
+            unsafe {
+                let _ = WTSUnRegisterSessionNotification(hwnd);
+                PostQuitMessage(0);
+            }
+            return 0;
+        }
         if let Some(lock) = WIN_TX.get() {
             if let Ok(guard) = lock.lock() {
                 if let Some((tx, taskbar_created_msg)) = guard.as_ref() {
                     let event = if *taskbar_created_msg != 0 && msg == *taskbar_created_msg {
+                        COM_NEEDS_REINIT.store(true, Ordering::SeqCst);
                         Some(DisplayEvent::ForceReapply)
                     } else {
                         match msg {
                             WM_DISPLAYCHANGE | WM_DPICHANGED => Some(DisplayEvent::DisplayChanged),
-                            WM_SETTINGCHANGE => Some(DisplayEvent::ThemeChanged),
+                            WM_SETTINGCHANGE => Some(classify_wm_settingchange(w_param)),
                             WM_POWERBROADCAST if w_param == PBT_APMRESUMEAUTOMATIC => {
                                 Some(DisplayEvent::WakeFromSleep)
                             }
@@ -321,9 +602,19 @@ pub mod native {
         unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
     }
 
-    /// Spawns a hidden `HWND_MESSAGE` window blocking on `GetMessageW` (`0.0%` idle CPU).
-    pub fn spawn_windows_listener(tx: mpsc::Sender<DisplayEvent>) -> Result<(), SyncError> {
-        let taskbar_msg_name: Vec<u16> = "TaskbarCreated\0".encode_utf16().collect();
+    /// Spawns a hidden top-level tool window blocking on `GetMessageW` (`0.0%` idle CPU).
+    ///
+    /// Uses a never-shown `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` top-level window rather than
+    /// `HWND_MESSAGE` because Windows only delivers broadcast messages (`WM_DISPLAYCHANGE`,
+    /// `WM_SETTINGCHANGE`, `WM_POWERBROADCAST`, `TaskbarCreated`) to top-level windows.
+    /// Optionally builds a `tray_icon::TrayIcon` on the same thread so its Win32 shell
+    /// notifications are pumped natively alongside display, DPI, theme, wake, and unlock events.
+    pub fn spawn_windows_listener(
+        tx: mpsc::Sender<DisplayEvent>,
+        tray_factory: Option<TrayFactory>,
+    ) -> Result<WindowsListenerGuard, SyncError> {
+        ensure_per_monitor_dpi_aware();
+        let taskbar_msg_name = utf16_nul("TaskbarCreated");
         // SAFETY: `taskbar_msg_name` is a valid NUL-terminated UTF-16 string.
         let taskbar_created_msg = unsafe { RegisterWindowMessageW(taskbar_msg_name.as_ptr()) };
 
@@ -333,10 +624,12 @@ pub mod native {
             .map_err(|_| SyncError::EnumerationFailed("Win32 listener lock poisoned".into()))? =
             Some((tx, taskbar_created_msg));
 
-        std::thread::Builder::new()
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<isize, String>>(1);
+
+        let join = std::thread::Builder::new()
             .name("gridmat-win32-listener".to_string())
             .spawn(move || {
-                let class_name: Vec<u16> = "GridMatMsgWnd\0".encode_utf16().collect();
+                let class_name = utf16_nul("GridMatMsgWnd");
                 let wc = WndClassW {
                     style: 0,
                     lpfn_wnd_proc: wnd_proc,
@@ -349,12 +642,12 @@ pub mod native {
                     lpsz_menu_name: ptr::null(),
                     lpsz_class_name: class_name.as_ptr(),
                 };
-                // SAFETY: `wc` and `class_name` remain valid for the duration of registration and
-                // message-only window creation; message loop exits when `GetMessageW <= 0`.
-                unsafe {
+                // SAFETY: `wc` and `class_name` remain valid across class registration and
+                // hidden top-level tool-window creation; `ShowWindow` is never called.
+                let hwnd = unsafe {
                     RegisterClassW(&wc);
-                    let hwnd = CreateWindowExW(
-                        0,
+                    CreateWindowExW(
+                        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                         class_name.as_ptr(),
                         class_name.as_ptr(),
                         0,
@@ -362,23 +655,35 @@ pub mod native {
                         0,
                         0,
                         0,
-                        HWND_MESSAGE,
+                        0,
                         0,
                         0,
                         ptr::null_mut(),
-                    );
-                    if hwnd == 0 {
-                        return;
-                    }
-                    let mut msg = Msg {
-                        hwnd: 0,
-                        message: 0,
-                        w_param: 0,
-                        l_param: 0,
-                        time: 0,
-                        pt_x: 0,
-                        pt_y: 0,
-                    };
+                    )
+                };
+                if hwnd == 0 {
+                    let _ = ready_tx.send(Err("CreateWindowExW failed for listener window".into()));
+                    return;
+                }
+                // SAFETY: `hwnd` is a live window owned by this thread.
+                let _ = unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) };
+
+                // Keep tray icon alive on this message-pump thread until the loop terminates.
+                let _tray = tray_factory.and_then(|factory| factory());
+                let _ = ready_tx.send(Ok(hwnd));
+
+                let mut msg = Msg {
+                    hwnd: 0,
+                    message: 0,
+                    w_param: 0,
+                    l_param: 0,
+                    time: 0,
+                    pt_x: 0,
+                    pt_y: 0,
+                };
+                // SAFETY: `msg` is initialized and owned by this thread's message loop; WTS
+                // registration is removed inside `WM_DESTROY` before `hwnd` becomes invalid.
+                unsafe {
                     while GetMessageW(&mut msg, 0, 0, 0) > 0 {
                         TranslateMessage(&msg);
                         DispatchMessageW(&msg);
@@ -386,7 +691,21 @@ pub mod native {
                 }
             })
             .map_err(|e| SyncError::EnumerationFailed(format!("spawn Win32 thread failed: {e}")))?;
-        Ok(())
+
+        let hwnd = ready_rx
+            .recv()
+            .map_err(|_| SyncError::EnumerationFailed("Win32 listener exited prematurely".into()))?
+            .map_err(SyncError::EnumerationFailed)?;
+
+        Ok(WindowsListenerGuard {
+            hwnd,
+            join: Some(join),
+        })
+    }
+
+    struct EnumContext {
+        list: Vec<DisplayGeometry>,
+        rects: HashMap<String, WinRect>,
     }
 
     extern "system" fn enum_monitor_cb(
@@ -395,9 +714,9 @@ pub mod native {
         _rect: *mut Rect,
         lparam: isize,
     ) -> i32 {
-        // SAFETY: `lparam` points to the stack-local `Vec<DisplayGeometry>` inside
+        // SAFETY: `lparam` points to the stack-local `EnumContext` inside
         // `enumerate_windows_displays`, which stays alive for the synchronous callback call.
-        let list = unsafe { &mut *(lparam as *mut Vec<DisplayGeometry>) };
+        let ctx = unsafe { &mut *(lparam as *mut EnumContext) };
         let mut info = MonitorInfoExW {
             cb_size: std::mem::size_of::<MonitorInfoExW>() as u32,
             rc_monitor: Rect {
@@ -423,35 +742,35 @@ pub mod native {
         let mut dpi_y = 96u32;
         // SAFETY: Output pointers refer to initialized stack locals.
         let _ = unsafe { GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
-        let dev_len = info
-            .sz_device
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(info.sz_device.len());
-        let name = String::from_utf16_lossy(&info.sz_device[..dev_len]);
-        let width_px = (info.rc_monitor.right - info.rc_monitor.left).max(1) as u32;
-        let height_px = (info.rc_monitor.bottom - info.rc_monitor.top).max(1) as u32;
-        let safe_insets = compute_taskbar_insets(
-            WinRect {
-                left: info.rc_monitor.left,
-                top: info.rc_monitor.top,
-                right: info.rc_monitor.right,
-                bottom: info.rc_monitor.bottom,
-            },
-            WinRect {
-                left: info.rc_work.left,
-                top: info.rc_work.top,
-                right: info.rc_work.right,
-                bottom: info.rc_work.bottom,
-            },
-        );
-        list.push(DisplayGeometry {
-            monitor_id: name.replace('\\', "_"),
+        let name = utf16_slice_to_string(&info.sz_device);
+        let monitor_id = name.replace('\\', "_");
+        let mon_rect = WinRect {
+            left: info.rc_monitor.left,
+            top: info.rc_monitor.top,
+            right: info.rc_monitor.right,
+            bottom: info.rc_monitor.bottom,
+        };
+        let work_rect = WinRect {
+            left: info.rc_work.left,
+            top: info.rc_work.top,
+            right: info.rc_work.right,
+            bottom: info.rc_work.bottom,
+        };
+        let width_px = (mon_rect.right - mon_rect.left).max(1) as u32;
+        let height_px = (mon_rect.bottom - mon_rect.top).max(1) as u32;
+        let safe_insets = compute_taskbar_insets(mon_rect, work_rect);
+        let (edid_width_mm, edid_height_mm) = match lookup_edid_mm_for_gdi_device(&info.sz_device) {
+            Some((w_mm, h_mm)) => (Some(w_mm), Some(h_mm)),
+            None => (None, None),
+        };
+        ctx.rects.insert(monitor_id.clone(), mon_rect);
+        ctx.list.push(DisplayGeometry {
+            monitor_id,
             width_px,
             height_px,
             scale_factor: (dpi_x as f32 / 96.0).clamp(0.5, 8.0),
-            edid_width_mm: None,
-            edid_height_mm: None,
+            edid_width_mm,
+            edid_height_mm,
             safe_insets,
             dpi_override: None,
             is_oled: false,
@@ -459,19 +778,28 @@ pub mod native {
         1
     }
 
-    /// Enumerates monitors via `EnumDisplayMonitors`, `GetMonitorInfoW`, and `GetDpiForMonitor`.
+    /// Enumerates monitors via `EnumDisplayMonitors`, `GetMonitorInfoW`, `GetDpiForMonitor`,
+    /// and Registry VESA EDID physical dimensions.
     pub fn enumerate_windows_displays() -> Result<Vec<DisplayGeometry>, SyncError> {
-        let mut list: Vec<DisplayGeometry> = Vec::new();
-        // SAFETY: Synchronous callback writes only into `list` while this frame is active.
+        ensure_per_monitor_dpi_aware();
+        let mut ctx = EnumContext {
+            list: Vec::new(),
+            rects: HashMap::new(),
+        };
+        // SAFETY: Synchronous callback writes only into `ctx` while this frame is active.
         unsafe {
             EnumDisplayMonitors(
                 0,
                 ptr::null(),
                 enum_monitor_cb,
-                (&mut list as *mut Vec<DisplayGeometry>) as isize,
+                (&mut ctx as *mut EnumContext) as isize,
             );
         }
-        Ok(list)
+        let cache = MONITOR_RECTS.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = cache.lock() {
+            *guard = ctx.rects;
+        }
+        Ok(ctx.list)
     }
 
     /// Windows [`DisplayProvider`].
@@ -484,7 +812,8 @@ pub mod native {
         }
     }
 
-    /// Windows COM `IDesktopWallpaper` applier enforcing `DWPOS_CENTER` and Explorer re-init.
+    /// Windows COM `IDesktopWallpaper` applier enforcing `DWPOS_CENTER`, per-monitor targeting,
+    /// and Explorer restart re-initialization.
     #[derive(Debug, Default)]
     pub struct WindowsWallpaperApplier {
         helper: Win32SyncHelper,
@@ -509,7 +838,9 @@ pub mod native {
 
     impl WindowsWallpaperApplier {
         fn ensure_com(&mut self) -> Result<*mut IDesktopWallpaper, ApplyError> {
-            if self.helper.take_com_reinit_needed() && !self.wallpaper.is_null() {
+            let needs_reinit = self.helper.take_com_reinit_needed()
+                || COM_NEEDS_REINIT.swap(false, Ordering::SeqCst);
+            if needs_reinit && !self.wallpaper.is_null() {
                 // SAFETY: Releases stale proxy after Explorer restart (`TaskbarCreated`).
                 unsafe {
                     ((*(*self.wallpaper).lp_vtbl).release)(self.wallpaper);
@@ -537,12 +868,63 @@ pub mod native {
             self.wallpaper = ptr_out.cast();
             Ok(self.wallpaper)
         }
+
+        fn resolve_device_path(wp: *mut IDesktopWallpaper, monitor_id: &str) -> *mut u16 {
+            let target_rect = MONITOR_RECTS
+                .get()
+                .and_then(|m| m.lock().ok())
+                .and_then(|g| g.get(monitor_id).copied());
+            let Some(target) = target_rect else {
+                return ptr::null_mut();
+            };
+
+            let mut count: u32 = 0;
+            // SAFETY: `wp` is a valid `IDesktopWallpaper` proxy and `count` is stack-local.
+            let hr_count =
+                unsafe { ((*(*wp).lp_vtbl).get_monitor_device_path_count)(wp, &mut count) };
+            if hr_count < 0 {
+                return ptr::null_mut();
+            }
+
+            for idx in 0..count {
+                let mut dev_path: *mut u16 = ptr::null_mut();
+                // SAFETY: `dev_path` receives a COM-allocated `LPWSTR` freed via `CoTaskMemFree`.
+                let hr_path = unsafe {
+                    ((*(*wp).lp_vtbl).get_monitor_device_path_at)(wp, idx, &mut dev_path)
+                };
+                if hr_path < 0 || dev_path.is_null() {
+                    continue;
+                }
+                let mut rect = Rect {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                // SAFETY: `dev_path` is a live NUL-terminated UTF-16 string owned by caller.
+                let hr_rect =
+                    unsafe { ((*(*wp).lp_vtbl).get_monitor_rect)(wp, dev_path, &mut rect) };
+                if hr_rect >= 0
+                    && rect.left == target.left
+                    && rect.top == target.top
+                    && rect.right == target.right
+                    && rect.bottom == target.bottom
+                {
+                    return dev_path;
+                }
+                // SAFETY: Frees non-matching COM-allocated string returned by `GetMonitorDevicePathAt`.
+                unsafe {
+                    CoTaskMemFree(dev_path.cast());
+                }
+            }
+            ptr::null_mut()
+        }
     }
 
     impl WallpaperApplier for WindowsWallpaperApplier {
         fn apply(
             &mut self,
-            _monitor_id: &str,
+            monitor_id: &str,
             image_path: &Path,
             _display: &DisplayGeometry,
         ) -> Result<(), ApplyError> {
@@ -550,16 +932,26 @@ pub mod native {
             let mut wide_path: Vec<u16> = image_path.to_string_lossy().encode_utf16().collect();
             wide_path.push(0);
 
-            // SAFETY: `wp` is a live `IDesktopWallpaper` COM interface and `wide_path` is a valid
-            // NUL-terminated UTF-16 buffer for the duration of `set_wallpaper`.
+            // SAFETY: `wp` is a live `IDesktopWallpaper` COM interface.
             let hr_pos = unsafe { ((*(*wp).lp_vtbl).set_position)(wp, DWPOS_CENTER) };
             if hr_pos < 0 {
                 return Err(self.helper.classify_hresult(hr_pos as u32));
             }
-            // SAFETY: `wp` is a valid non-null `IDesktopWallpaper` proxy and `wide_path` is a live
-            // NUL-terminated UTF-16 buffer for the duration of `set_wallpaper`.
-            let hr_set =
-                unsafe { ((*(*wp).lp_vtbl).set_wallpaper)(wp, ptr::null(), wide_path.as_ptr()) };
+
+            let device_path = Self::resolve_device_path(wp, monitor_id);
+            let target_ptr: *const u16 = if device_path.is_null() {
+                ptr::null()
+            } else {
+                device_path
+            };
+            // SAFETY: `wp` is valid; `target_ptr` is null or a live COM `LPWSTR`; `wide_path` is NUL-terminated.
+            let hr_set = unsafe {
+                let hr = ((*(*wp).lp_vtbl).set_wallpaper)(wp, target_ptr, wide_path.as_ptr());
+                if !device_path.is_null() {
+                    CoTaskMemFree(device_path.cast());
+                }
+                hr
+            };
             if hr_set < 0 {
                 return Err(self.helper.classify_hresult(hr_set as u32));
             }
@@ -694,5 +1086,42 @@ mod tests {
         assert!(err.needs_reinit);
         assert!(!err.transient);
         assert!(helper.take_com_reinit_needed());
+    }
+
+    #[test]
+    fn classifies_wm_settingchange_and_dark_mode_and_edid_subkey() {
+        assert_eq!(
+            classify_wm_settingchange(SPI_SETWORKAREA),
+            DisplayEvent::DisplayChanged
+        );
+        assert_eq!(classify_wm_settingchange(0), DisplayEvent::ThemeChanged);
+
+        assert!(decode_apps_use_light_theme(Some(0)));
+        assert!(!decode_apps_use_light_theme(Some(1)));
+        assert!(decode_apps_use_light_theme(None));
+
+        let valid =
+            r"\\?\DISPLAY#DELA1B2#5&12345678&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+        assert_eq!(
+            extract_display_reg_subkey(valid).as_deref(),
+            Some(
+                r"SYSTEM\CurrentControlSet\Enum\DISPLAY\DELA1B2\5&12345678&0&UID4352\Device Parameters"
+            )
+        );
+        assert!(extract_display_reg_subkey(r"\\?\DISPLAY#..\bad#inst#{guid}").is_none());
+        assert!(extract_display_reg_subkey(r"\\?\PCI#VEN_1234#inst#{guid}").is_none());
+        assert!(extract_display_reg_subkey(r"\\?\DISPLAY#DELA1B2#").is_none());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn native_windows_enumeration_and_dark_mode_succeed() {
+        let _dark = native::query_windows_dark_mode();
+        let displays =
+            native::enumerate_windows_displays().expect("Windows display enumeration must succeed");
+        for d in &displays {
+            assert!(d.width_px > 0 && d.height_px > 0);
+            assert!(d.scale_factor.is_finite() && d.scale_factor >= 0.5);
+        }
     }
 }

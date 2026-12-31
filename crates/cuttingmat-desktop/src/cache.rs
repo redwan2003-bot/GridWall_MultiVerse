@@ -52,7 +52,7 @@ pub fn resolve_private_config_path() -> Result<PathBuf, CacheError> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .ok_or(CacheError::MissingHomeDirectory)?;
-        return Ok(base.join("GridMat").join("config.toml"));
+        Ok(base.join("GridMat").join("config.toml"))
     }
 
     #[cfg(target_os = "macos")]
@@ -61,11 +61,11 @@ pub fn resolve_private_config_path() -> Result<PathBuf, CacheError> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .ok_or(CacheError::MissingHomeDirectory)?;
-        return Ok(home
+        Ok(home
             .join("Library")
             .join("Application Support")
             .join("GridMat")
-            .join("config.toml"));
+            .join("config.toml"))
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -88,7 +88,7 @@ fn raw_private_cache_dir() -> Result<PathBuf, CacheError> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .ok_or(CacheError::MissingHomeDirectory)?;
-        return Ok(base.join("GridMat").join("cache"));
+        Ok(base.join("GridMat").join("cache"))
     }
 
     #[cfg(target_os = "macos")]
@@ -97,7 +97,7 @@ fn raw_private_cache_dir() -> Result<PathBuf, CacheError> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .ok_or(CacheError::MissingHomeDirectory)?;
-        return Ok(home.join("Library").join("Caches").join("GridMat"));
+        Ok(home.join("Library").join("Caches").join("GridMat"))
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]

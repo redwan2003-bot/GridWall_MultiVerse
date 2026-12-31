@@ -23,6 +23,7 @@ use cuttingmat_core::{
     RuntimeState, MAX_CONFIG_BYTES,
 };
 use cuttingmat_desktop::cache::{ensure_private_dir, write_wallpaper_atomic, CacheError};
+#[cfg(unix)]
 use cuttingmat_desktop::platform::validate_canonical_cache_file;
 use cuttingmat_desktop::platform::windows::{
     is_transient_hresult, parse_edid_physical_mm, Win32SyncHelper, RPC_E_SERVERCALL_RETRYLATER,

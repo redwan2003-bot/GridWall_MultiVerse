@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="GridMat"
+      Manufacturer="GridMat Contributors"
+      Version="0.1.0.0"
+      UpgradeCode="6F1E9D2A-7B34-4C88-9A15-2D4E8F6B3C10"
+      Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="GridMat">
+        <Component Id="GridMatCliComponent" Guid="B8C4F3A1-2D57-4E91-8A46-3F7C1E9D5B20">
+          <File Id="GridMatCliExe" Source="gridmat.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="GridMatDesktopComponent" Guid="C9D5E4B2-3E68-4F02-9B57-4E8D2F0E6C31">
+          <File Id="GridMatDesktopExe" Source="cuttingmat-desktop.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="LegalDocs" Guid="D1A9E7C4-8F23-4B65-9C12-7E5A3D8B4F90">
+          <File Id="LicenseMit" Source="LICENSE-MIT" KeyPath="yes" />
+          <File Id="LicenseApache" Source="LICENSE-APACHE" />
+          <File Id="ReadmeMd" Source="README.md" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="GridMat">
+        <Component Id="StartMenuShortcuts" Guid="A4E2C8B7-51D9-4F03-B678-9C0E1F2D3A45">
+          <Shortcut
+              Id="GridMatSettingsShortcut"
+              Name="GridMat Settings"
+              Description="Open GridMat procedural cutting-mat settings and calibration"
+              Target="[#GridMatDesktopExe]"
+              Arguments="--settings"
+              WorkingDirectory="INSTALLFOLDER" />
+          <Shortcut
+              Id="GridMatDaemonShortcut"
+              Name="GridMat Sync Daemon"
+              Description="Start the event-driven GridMat display-sync daemon"
+              Target="[#GridMatDesktopExe]"
+              Arguments="--daemon"
+              WorkingDirectory="INSTALLFOLDER" />
+          <RemoveFolder Id="CleanUpStartMenuFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+          <RegistryValue
+              Root="HKCU"
+              Key="Software\GridMat"
+              Name="installed"
+              Type="integer"
+              Value="1"
+              KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="GridMat" Level="1">
+      <ComponentRef Id="GridMatCliComponent" />
+      <ComponentRef Id="GridMatDesktopComponent" />
+      <ComponentRef Id="LegalDocs" />
+      <ComponentRef Id="StartMenuShortcuts" />
+    </Feature>
+  </Package>
+</Wix>

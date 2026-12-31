@@ -41,27 +41,44 @@ jobs:
             pkg-config libgtk-3-dev libayatana-appindicator3-dev libxdo-dev \
             libxrandr-dev libx11-dev libwayland-dev libxkbcommon-dev \
             libgl1-mesa-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libdbus-1-dev
+            libdbus-1-dev desktop-file-utils
       - name: Build stripped release binaries
         run: |
           cargo build --release --locked --target ${{ matrix.target }} \
             -p cuttingmat-cli -p cuttingmat-desktop -p cuttingmat-ffi
-      - name: Package tarball & AppImage staging
+      - name: Package tarball & AppImage
         run: |
           mkdir -p out/AppDir/usr/bin
           cp target/${{ matrix.target }}/release/gridmat out/AppDir/usr/bin/
           cp target/${{ matrix.target }}/release/cuttingmat-desktop out/AppDir/usr/bin/
           cp target/${{ matrix.target }}/release/libcuttingmat_ffi.so out/
-          tar -czf "gridmat-linux-${{ matrix.arch }}.tar.gz" -C out/AppDir/usr/bin gridmat cuttingmat-desktop -C ../../.. LICENSE-MIT LICENSE-APACHE README.md
-          sha256sum "gridmat-linux-${{ matrix.arch }}.tar.gz" out/libcuttingmat_ffi.so > "SHA256SUMS-linux-${{ matrix.arch }}.txt"
+          cp packaging/linux/AppRun out/AppDir/AppRun
+          chmod +x out/AppDir/AppRun
+          cp packaging/linux/gridmat.desktop out/AppDir/gridmat.desktop
+          target/${{ matrix.target }}/release/gridmat render \
+            --width 256 --height 256 --mode flat --palette green \
+            --output out/AppDir/gridmat.png
+          ln -sf gridmat.png out/AppDir/.DirIcon
+          tar -czf "gridmat-linux-${{ matrix.arch }}.tar.gz" \
+            -C out/AppDir/usr/bin gridmat cuttingmat-desktop \
+            -C "$GITHUB_WORKSPACE" LICENSE-MIT LICENSE-APACHE README.md
+          curl -fsSL -o appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage"
+          chmod +x appimagetool
+          ARCH=${{ matrix.arch }} APPIMAGE_EXTRACT_AND_RUN=1 \
+            ./appimagetool out/AppDir "gridmat-linux-${{ matrix.arch }}.AppImage"
+          sha256sum "gridmat-linux-${{ matrix.arch }}.tar.gz" "gridmat-linux-${{ matrix.arch }}.AppImage" out/libcuttingmat_ffi.so > "SHA256SUMS-linux-${{ matrix.arch }}.txt"
       - uses: actions/attest-build-provenance@v2
         with:
-          subject-path: gridmat-linux-${{ matrix.arch }}.tar.gz
+          subject-path: |
+            gridmat-linux-${{ matrix.arch }}.tar.gz
+            gridmat-linux-${{ matrix.arch }}.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: gridmat-linux-${{ matrix.arch }}
           path: |
             gridmat-linux-${{ matrix.arch }}.tar.gz
+            gridmat-linux-${{ matrix.arch }}.AppImage
             out/libcuttingmat_ffi.so
             SHA256SUMS-linux-${{ matrix.arch }}.txt
 
@@ -119,7 +136,7 @@ jobs:
             SHA256SUMS-macos.txt
 
   build-windows:
-    name: Windows x86_64 (.zip / WiX .msi hook)
+    name: Windows x86_64 (.msi & .zip)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -129,7 +146,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build release binaries
         run: cargo build --release --locked -p cuttingmat-cli -p cuttingmat-desktop
-      - name: Optional Authenticode signing hook
+      - name: Optional Authenticode signing for executables
         shell: pwsh
         env:
           WINDOWS_SIGN_PFX_PATH: ${{ secrets.WINDOWS_SIGN_PFX_PATH }}
@@ -139,16 +156,31 @@ jobs:
           } else {
             Write-Host "WINDOWS_SIGN_PFX_PATH unset; leaving unsigned CI build."
           }
+      - name: Install WiX v5 & build .msi installer
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_PATH: ${{ secrets.WINDOWS_SIGN_PFX_PATH }}
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          wix build packaging/windows/gridmat.wxs -arch x64 -b target/release -b . -o gridmat-windows-x86_64.msi
+          if ($env:WINDOWS_SIGN_PFX_PATH) {
+            signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 gridmat-windows-x86_64.msi
+          }
       - name: Package zip and checksums
         shell: pwsh
         run: |
           Compress-Archive -Path target/release/gridmat.exe,target/release/cuttingmat-desktop.exe,LICENSE-MIT,LICENSE-APACHE,README.md -DestinationPath gridmat-windows-x86_64.zip -Force
-          (Get-FileHash gridmat-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower() + "  gridmat-windows-x86_64.zip" | Set-Content SHA256SUMS-windows.txt
+          @(
+            (Get-FileHash gridmat-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower() + "  gridmat-windows-x86_64.zip"
+            (Get-FileHash gridmat-windows-x86_64.msi -Algorithm SHA256).Hash.ToLower() + "  gridmat-windows-x86_64.msi"
+          ) | Set-Content SHA256SUMS-windows.txt
       - uses: actions/upload-artifact@v4
         with:
           name: gridmat-windows-x86_64
           path: |
             gridmat-windows-x86_64.zip
+            gridmat-windows-x86_64.msi
             SHA256SUMS-windows.txt
 
   build-android:
@@ -159,22 +191,60 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "17"
       - uses: android-actions/setup-android@v3
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,x86_64-linux-android
-      - name: Build Android jniLibs (cargo-ndk) & APK
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - name: Build Android jniLibs (cargo-ndk)
+        run: |
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            yes | sdkmanager "ndk;27.2.12479018" >/dev/null
+            NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
+          fi
+          export ANDROID_NDK_HOME="$NDK_DIR"
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -t x86_64 \
+            -o mobile/android/app/src/main/jniLibs \
+            build --release --locked -p cuttingmat-ffi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build release APK
         env:
           ANDROID_KEYSTORE_PATH: ${{ secrets.ANDROID_KEYSTORE_PATH }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -d mobile/android ]; then
-            echo "Android project ready at mobile/android; add ANDROID_KEYSTORE_PATH secret for signed release APKs."
+          gradle -p mobile/android assembleRelease --no-daemon
+          if [ -f mobile/android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp mobile/android/app/build/outputs/apk/release/app-release.apk gridmat-android-universal.apk
+            sha256sum gridmat-android-universal.apk > SHA256SUMS-android.txt
+          elif [ -f mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+            cp mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk gridmat-android-universal-unsigned.apk
+            sha256sum gridmat-android-universal-unsigned.apk > SHA256SUMS-android.txt
+          else
+            echo "ERROR: release APK not found" >&2
+            exit 1
           fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gridmat-android
+          path: |
+            gridmat-android-universal*.apk
+            SHA256SUMS-android.txt
 
   sbom-and-release:
     name: CycloneDX SBOM & Publish GitHub Release
-    needs: [build-linux, build-macos, build-windows]
+    needs: [build-linux, build-macos, build-windows, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -190,7 +260,7 @@ jobs:
       - name: Assemble SHA256SUMS
         run: |
           mkdir -p release-files
-          find artifacts -type f \( -name '*.tar.gz' -o -name '*.dmg' -o -name '*.zip' -o -name '*.so' \) -exec cp {} release-files/ \;
+          find artifacts -type f \( -name '*.tar.gz' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*.zip' -o -name '*.so' -o -name '*.apk' \) -exec cp {} release-files/ \;
           cp dist-gridmat.cdx.json release-files/gridmat.cdx.json
           (cd release-files && sha256sum * > SHA256SUMS && sha256sum -c SHA256SUMS)
       - name: Publish Release (on tag push)

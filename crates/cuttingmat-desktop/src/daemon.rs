@@ -59,7 +59,7 @@ pub fn spawn_settings_process() -> Result<(), DaemonError> {
 }
 
 /// Builds a crisp 16×16 clean-room RGBA cutting-mat icon procedurally for the system tray.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn build_procedural_tray_icon() -> Option<tray_icon::Icon> {
     const SIZE: u32 = 16;
     let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
@@ -80,16 +80,19 @@ fn build_procedural_tray_icon() -> Option<tray_icon::Icon> {
     tray_icon::Icon::from_rgba(rgba, SIZE, SIZE).ok()
 }
 
-/// Attempts to create the optional Linux KSNI system tray icon.
+/// Attempts to create the cross-platform system tray icon (`KSNI` on Linux, native on Win/macOS).
 ///
-/// Gracefully returns `None` when no D-Bus session bus is present (e.g., minimal Xvfb)
+/// On Linux, gracefully returns `None` when no D-Bus session bus is present (e.g., minimal Xvfb)
 /// or when no StatusNotifierHost is registered.
-#[cfg(target_os = "linux")]
-fn try_start_tray(tx: mpsc::Sender<DisplayEvent>) -> Option<tray_icon::TrayIcon> {
-    let has_dbus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty());
-    if !has_dbus {
-        tracing::info!("DBUS_SESSION_BUS_ADDRESS absent; running daemon headless without tray");
-        return None;
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+pub(crate) fn try_start_tray(tx: mpsc::Sender<DisplayEvent>) -> Option<tray_icon::TrayIcon> {
+    #[cfg(target_os = "linux")]
+    {
+        let has_dbus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty());
+        if !has_dbus {
+            tracing::info!("DBUS_SESSION_BUS_ADDRESS absent; running daemon headless without tray");
+            return None;
+        }
     }
 
     let menu = tray_icon::menu::Menu::new();
@@ -133,7 +136,7 @@ fn try_start_tray(tx: mpsc::Sender<DisplayEvent>) -> Option<tray_icon::TrayIcon>
         .build()
     {
         Ok(tray) => {
-            tracing::info!("system tray icon initialized via KSNI");
+            tracing::info!("system tray icon initialized");
             Some(tray)
         }
         Err(err) => {
@@ -233,47 +236,77 @@ pub fn run_daemon() -> Result<(), DaemonError> {
     #[cfg(target_os = "macos")]
     {
         use crate::platform::macos::native::{
-            register_macos_display_listener, MacOsDisplayProvider, MacOsWallpaperApplier,
+            init_macos_accessory_app, query_macos_dark_mode, register_macos_display_listener,
+            run_macos_main_loop, stop_macos_main_loop, MacOsDisplayProvider, MacOsWallpaperApplier,
         };
 
+        init_macos_accessory_app();
+        let _tray = try_start_tray(tx.clone());
         if let Err(err) = register_macos_display_listener(tx) {
             tracing::warn!(error = %redact_pii(&err.to_string()), "macOS display listener failed");
         }
+        let engine_cfg = SyncEngineConfig {
+            os_dark_mode: query_macos_dark_mode(),
+            ..SyncEngineConfig::default()
+        };
         let mut engine = SyncEngine::new(
             MacOsDisplayProvider,
             MacOsWallpaperApplier,
             cache_dir,
             config,
-            SyncEngineConfig::default(),
+            engine_cfg,
             telemetry,
         )
-        .with_config_path(config_path);
-        let _ = engine.reconcile_once(DisplayEvent::ForceReapply, true);
-        engine.run_event_loop(rx);
-        return Ok(());
+        .with_config_path(config_path)
+        .with_dark_mode_query(query_macos_dark_mode);
+
+        let worker = std::thread::Builder::new()
+            .name("gridmat-sync-engine".to_string())
+            .spawn(move || {
+                let _ = engine.reconcile_once(DisplayEvent::ForceReapply, true);
+                engine.run_event_loop(rx);
+                stop_macos_main_loop();
+            })
+            .map_err(DaemonError::SpawnSettings)?;
+
+        run_macos_main_loop();
+        let _ = worker.join();
+        Ok(())
     }
 
     #[cfg(target_os = "windows")]
     {
         use crate::platform::windows::native::{
-            spawn_windows_listener, WindowsDisplayProvider, WindowsWallpaperApplier,
+            query_windows_dark_mode, spawn_windows_listener, WindowsDisplayProvider,
+            WindowsWallpaperApplier,
         };
 
-        if let Err(err) = spawn_windows_listener(tx) {
-            tracing::warn!(error = %redact_pii(&err.to_string()), "Win32 listener failed");
-        }
+        let tray_tx = tx.clone();
+        let _listener_guard =
+            match spawn_windows_listener(tx, Some(Box::new(move || try_start_tray(tray_tx)))) {
+                Ok(guard) => Some(guard),
+                Err(err) => {
+                    tracing::warn!(error = %redact_pii(&err.to_string()), "Win32 listener failed");
+                    None
+                }
+            };
+        let engine_cfg = SyncEngineConfig {
+            os_dark_mode: query_windows_dark_mode(),
+            ..SyncEngineConfig::default()
+        };
         let mut engine = SyncEngine::new(
             WindowsDisplayProvider,
             WindowsWallpaperApplier::default(),
             cache_dir,
             config,
-            SyncEngineConfig::default(),
+            engine_cfg,
             telemetry,
         )
-        .with_config_path(config_path);
+        .with_config_path(config_path)
+        .with_dark_mode_query(query_windows_dark_mode);
         let _ = engine.reconcile_once(DisplayEvent::ForceReapply, true);
         engine.run_event_loop(rx);
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]

@@ -91,9 +91,11 @@ cargo run --release -p cuttingmat-desktop -- --settings
 ```
 
 Platform backends:
-- **Windows 10/11:** `HWND_MESSAGE` listeners (`WM_DISPLAYCHANGE`, `WM_DPICHANGED`, `WM_SETTINGCHANGE`, `WM_POWERBROADCAST`, `WTS_SESSION_UNLOCK`, `TaskbarCreated`), `IDesktopWallpaper::SetPosition(DWPOS_CENTER)`, Registry EDID parser.
-- **macOS 13+:** `CGDisplayRegisterReconfigurationCallback`, `NSScreen.safeAreaInsets` notch handling, `NSWorkspace.setDesktopImageURL` with `_a`/`_b` cache-busting filename rotation.
-- **Linux (Wayland & X11):** Pure-Rust `x11rb` RandR + `_NET_WORKAREA`, `wayland-client` `wl_output`, and shell-free `Command::args` setters (`gsettings`, `swww`/`swaybg`, `plasma-apply-wallpaperimage`, `feh`).
+- **Windows 10/11:** Native system tray on dedicated `HWND_MESSAGE` pump (`WM_DISPLAYCHANGE`, `WM_DPICHANGED`, `WM_SETTINGCHANGE` w/ `SPI_SETWORKAREA` + `AppsUseLightTheme` dark-mode sync, `WM_POWERBROADCAST`, `WTSRegisterSessionNotification` unlock, `TaskbarCreated`), Registry VESA EDID parser, and per-monitor `IDesktopWallpaper::SetWallpaper` targeting with `DWPOS_CENTER`.
+- **macOS 13+:** Dock-less accessory menu-bar tray (`NSStatusItem`), `CGDisplayRegisterReconfigurationCallback`, `AppleInterfaceThemeChangedNotification`, `NSWorkspaceDidWakeNotification`, `NSApplicationDidChangeScreenParametersNotification`, per-monitor `NSScreenNumber` matching with Retina `safeAreaInsets`, and `NSWorkspace.setDesktopImageURL` with `_a`/`_b` cache-busting filename rotation.
+- **Linux (Wayland & X11):** KSNI system tray (when D-Bus session bus is present), pure-Rust `x11rb` RandR + `_NET_WORKAREA`, `wayland-client` `wl_output`, and shell-free `Command::args` setters (`gsettings`, `swww`/`swaybg`, `plasma-apply-wallpaperimage`, `feh`).
+
+Release artifacts produced by `.github/workflows/release.yml` include Windows `.msi` (WiX v5) & `.zip`, macOS universal `.dmg` & iOS `.xcframework`, Linux `x86_64`/`aarch64` `.AppImage` & `.tar.gz`, Android universal `.apk` (`cargo-ndk` + v2/v3 signing hook), CycloneDX SBOM (`gridmat.cdx.json`), and `SHA256SUMS`.
 
 ### Mobile Shells
 
