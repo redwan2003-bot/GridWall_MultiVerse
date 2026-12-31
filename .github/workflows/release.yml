@@ -51,7 +51,7 @@ jobs:
           mkdir -p out/AppDir/usr/bin
           cp target/${{ matrix.target }}/release/gridmat out/AppDir/usr/bin/
           cp target/${{ matrix.target }}/release/cuttingmat-desktop out/AppDir/usr/bin/
-          cp target/${{ matrix.target }}/release/libcuttingmat_ffi.so out/
+          cp target/${{ matrix.target }}/release/libcuttingmat_ffi.so "out/libcuttingmat_ffi-linux-${{ matrix.arch }}.so"
           cp packaging/linux/AppRun out/AppDir/AppRun
           chmod +x out/AppDir/AppRun
           cp packaging/linux/gridmat.desktop out/AppDir/gridmat.desktop
@@ -74,7 +74,7 @@ jobs:
           ./appimagetool --appimage-extract
           ARCH=${{ matrix.arch }} ./squashfs-root/AppRun --no-appstream out/AppDir "gridmat-linux-${{ matrix.arch }}.AppImage"
           rm -rf squashfs-root
-          sha256sum "gridmat-linux-${{ matrix.arch }}.tar.gz" "gridmat-linux-${{ matrix.arch }}.AppImage" out/libcuttingmat_ffi.so > "SHA256SUMS-linux-${{ matrix.arch }}.txt"
+          sha256sum "gridmat-linux-${{ matrix.arch }}.tar.gz" "gridmat-linux-${{ matrix.arch }}.AppImage" "out/libcuttingmat_ffi-linux-${{ matrix.arch }}.so" > "SHA256SUMS-linux-${{ matrix.arch }}.txt"
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
@@ -86,7 +86,7 @@ jobs:
           path: |
             gridmat-linux-${{ matrix.arch }}.tar.gz
             gridmat-linux-${{ matrix.arch }}.AppImage
-            out/libcuttingmat_ffi.so
+            out/libcuttingmat_ffi-linux-${{ matrix.arch }}.so
             SHA256SUMS-linux-${{ matrix.arch }}.txt
 
   build-macos:
@@ -285,7 +285,39 @@ jobs:
       - name: Generate CycloneDX SBOM
         run: |
           cargo cyclonedx --format json --override-filename gridmat.cdx --all
-          mv gridmat.cdx.json dist-gridmat.cdx.json
+          python3 - <<'PY'
+          import json, pathlib, sys
+          boms = sorted(pathlib.Path("crates").rglob("gridmat.cdx.json"))
+          if not boms and pathlib.Path("gridmat.cdx.json").is_file():
+              boms = [pathlib.Path("gridmat.cdx.json")]
+          if not boms:
+              sys.exit("ERROR: cargo cyclonedx produced no gridmat.cdx.json files")
+          base = json.loads(boms[0].read_text(encoding="utf-8"))
+          seen_comp = {c.get("bom-ref") or c.get("purl") or c.get("name"): c for c in base.get("components", [])}
+          seen_dep = {d.get("ref"): d for d in base.get("dependencies", []) if d.get("ref")}
+          for p in boms[1:]:
+              doc = json.loads(p.read_text(encoding="utf-8"))
+              if doc.get("metadata", {}).get("component"):
+                  mc = doc["metadata"]["component"]
+                  key = mc.get("bom-ref") or mc.get("purl") or mc.get("name")
+                  if key and key not in seen_comp:
+                      seen_comp[key] = mc
+              for c in doc.get("components", []):
+                  key = c.get("bom-ref") or c.get("purl") or c.get("name")
+                  if key and key not in seen_comp:
+                      seen_comp[key] = c
+              for d in doc.get("dependencies", []):
+                  ref = d.get("ref")
+                  if ref and ref not in seen_dep:
+                      seen_dep[ref] = d
+          base["components"] = list(seen_comp.values())
+          base["dependencies"] = list(seen_dep.values())
+          pathlib.Path("dist-gridmat.cdx.json").write_text(json.dumps(base, indent=2) + "\n", encoding="utf-8")
+          for p in boms:
+              p.unlink()
+          print(f"Merged {len(boms)} crate SBOMs -> dist-gridmat.cdx.json ({len(base['components'])} components)")
+          PY
+          test -s dist-gridmat.cdx.json
       - uses: actions/download-artifact@v4
         with:
           path: artifacts

@@ -33,10 +33,37 @@ cargo cyclonedx --format json --override-filename gridmat.cdx --all
 if [[ -f gridmat.cdx.json ]]; then
   mv gridmat.cdx.json "$DIST_DIR/gridmat.cdx.json"
 else
-  FOUND_SBOM=$(find . -maxdepth 4 -name 'gridmat.cdx.json' -not -path './dist/*' | head -n 1 || true)
-  if [[ -n "$FOUND_SBOM" ]]; then
-    mv "$FOUND_SBOM" "$DIST_DIR/gridmat.cdx.json"
-  fi
+  python3 - "$DIST_DIR/gridmat.cdx.json" <<'PY'
+import json, pathlib, sys
+out_path = pathlib.Path(sys.argv[1])
+boms = sorted(pathlib.Path("crates").rglob("gridmat.cdx.json"))
+if not boms:
+    sys.exit("ERROR: cargo cyclonedx produced no gridmat.cdx.json files")
+base = json.loads(boms[0].read_text(encoding="utf-8"))
+seen_comp = {c.get("bom-ref") or c.get("purl") or c.get("name"): c for c in base.get("components", [])}
+seen_dep = {d.get("ref"): d for d in base.get("dependencies", []) if d.get("ref")}
+for p in boms[1:]:
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    if doc.get("metadata", {}).get("component"):
+        mc = doc["metadata"]["component"]
+        key = mc.get("bom-ref") or mc.get("purl") or mc.get("name")
+        if key and key not in seen_comp:
+            seen_comp[key] = mc
+    for c in doc.get("components", []):
+        key = c.get("bom-ref") or c.get("purl") or c.get("name")
+        if key and key not in seen_comp:
+            seen_comp[key] = c
+    for d in doc.get("dependencies", []):
+        ref = d.get("ref")
+        if ref and ref not in seen_dep:
+            seen_dep[ref] = d
+base["components"] = list(seen_comp.values())
+base["dependencies"] = list(seen_dep.values())
+out_path.write_text(json.dumps(base, indent=2) + "\n", encoding="utf-8")
+for p in boms:
+    p.unlink()
+print(f"Merged {len(boms)} crate SBOMs -> {out_path} ({len(base['components'])} components)")
+PY
 fi
 
 echo "=== Generating and verifying SHA256SUMS ==="
