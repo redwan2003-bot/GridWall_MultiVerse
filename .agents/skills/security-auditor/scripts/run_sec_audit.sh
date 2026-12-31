@@ -100,7 +100,7 @@ echo "PASS: zero network client crates in dependency tree"
 echo "=== [8/10] Android manifest permissions & component export check ==="
 MANIFEST="mobile/android/app/src/main/AndroidManifest.xml"
 if [[ -f "$MANIFEST" ]]; then
-  if grep -Eq 'android\.permission\.(INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION)' "$MANIFEST"; then
+  if grep -Eq 'android\.permission\.(INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|READ_CALENDAR|WRITE_CALENDAR)' "$MANIFEST"; then
     echo "FAIL: forbidden permission in $MANIFEST"
     exit 1
   fi
@@ -165,6 +165,11 @@ if forbidden:
 
 print(f"PASS: GridMat.entitlements valid plist with zero network entitlements ({len(data)} keys)")
 PY
+  if rg -n '\b(EKEventStore|CLLocationManager|URLSession)\b' mobile/ios/GridMat; then
+    echo "FAIL: forbidden calendar/location/network API found in mobile/ios/GridMat"
+    exit 1
+  fi
+  echo "PASS: mobile/ios/GridMat contains zero EKEventStore/CLLocationManager/URLSession references"
 else
   echo "SKIP: $ENTITLEMENTS not created yet"
 fi

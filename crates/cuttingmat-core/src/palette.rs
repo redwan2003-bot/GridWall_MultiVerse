@@ -106,6 +106,10 @@ pub enum PaletteId {
     WarmStudioCream,
     DraftingSlateBlue,
     TerracottaClay,
+    SwissVermilion,
+    SwissForestGreen,
+    SwissObsidianAccent,
+    SwissOledBlack,
     Custom(CustomPalette),
 }
 
@@ -217,6 +221,72 @@ pub fn curated_palette_metadata() -> Vec<PaletteMetadata> {
         .collect()
 }
 
+/// Returns metadata for the 4 built-in Swiss Typographic Calendar colorways.
+pub fn swiss_palette_metadata() -> Vec<PaletteMetadata> {
+    let entries = [
+        (
+            "swiss_vermilion",
+            "Swiss Vermilion",
+            "#D94226",
+            "#E26A54",
+            "#F7F5F0",
+            true,
+        ),
+        (
+            "swiss_forest_green",
+            "Swiss Forest Green",
+            "#1F3B2C",
+            "#3D5F4C",
+            "#F4F5F0",
+            true,
+        ),
+        (
+            "swiss_obsidian_accent",
+            "Obsidian + Vermilion",
+            "#111214",
+            "#2A2D33",
+            "#D94226",
+            true,
+        ),
+        (
+            "swiss_oled_black",
+            "Pure OLED Black",
+            "#000000",
+            "#222222",
+            "#EAEAEA",
+            true,
+        ),
+    ];
+
+    entries
+        .into_iter()
+        .map(|(id, name, surface_hex, minor_hex, major_hex, is_dark)| {
+            let surface = parse_hex_color(surface_hex).unwrap_or(RgbaColor::rgb(0, 0, 0));
+            let major = parse_hex_color(major_hex).unwrap_or(RgbaColor::rgb(255, 255, 255));
+            PaletteMetadata {
+                id,
+                name,
+                surface_hex,
+                minor_hex,
+                major_hex,
+                is_dark,
+                wcag_contrast_ratio: RgbaColor::contrast_ratio(surface, major),
+            }
+        })
+        .collect()
+}
+
+/// Returns the accent color used for oversized Swiss cropped shapes and Live Today Highlight.
+pub fn palette_accent_color(id: &PaletteId, resolved: &ResolvedPalette) -> RgbaColor {
+    match id {
+        PaletteId::SwissObsidianAccent => RgbaColor::rgb(0xD9, 0x42, 0x26),
+        PaletteId::SwissVermilion => RgbaColor::new(0xF7, 0xF5, 0xF0, 0x54),
+        PaletteId::SwissForestGreen => RgbaColor::new(0xF4, 0xF5, 0xF0, 0x40),
+        PaletteId::SwissOledBlack => RgbaColor::new(0xEA, 0xEA, 0xEA, 0x36),
+        _ => RgbaColor::new(resolved.major.r, resolved.major.g, resolved.major.b, 0x44),
+    }
+}
+
 /// Resolves a [`PaletteId`] into concrete RGBA colors.
 pub fn resolve_palette(id: &PaletteId) -> Result<ResolvedPalette, RenderError> {
     let palette = match id {
@@ -264,6 +334,42 @@ pub fn resolve_palette(id: &PaletteId) -> Result<ResolvedPalette, RenderError> {
             guide: RgbaColor::new(0xF1, 0xDF, 0xD6, 0x99),
             text: RgbaColor::rgb(0xF1, 0xDF, 0xD6),
             shadow_tint: RgbaColor::rgb(0x2B, 0x14, 0x10),
+        },
+        PaletteId::SwissVermilion => ResolvedPalette {
+            surface: RgbaColor::rgb(0xD9, 0x42, 0x26),
+            minor: RgbaColor::rgb(0xE2, 0x6A, 0x54),
+            major: RgbaColor::rgb(0xF7, 0xF5, 0xF0),
+            border: RgbaColor::rgb(0xF7, 0xF5, 0xF0),
+            guide: RgbaColor::new(0xF7, 0xF5, 0xF0, 0x44),
+            text: RgbaColor::rgb(0xF7, 0xF5, 0xF0),
+            shadow_tint: RgbaColor::rgb(0x52, 0x14, 0x0A),
+        },
+        PaletteId::SwissForestGreen => ResolvedPalette {
+            surface: RgbaColor::rgb(0x1F, 0x3B, 0x2C),
+            minor: RgbaColor::rgb(0x3D, 0x5F, 0x4C),
+            major: RgbaColor::rgb(0xF4, 0xF5, 0xF0),
+            border: RgbaColor::rgb(0xF4, 0xF5, 0xF0),
+            guide: RgbaColor::new(0xF4, 0xF5, 0xF0, 0x38),
+            text: RgbaColor::rgb(0xF4, 0xF5, 0xF0),
+            shadow_tint: RgbaColor::rgb(0x0A, 0x15, 0x0F),
+        },
+        PaletteId::SwissObsidianAccent => ResolvedPalette {
+            surface: RgbaColor::rgb(0x11, 0x12, 0x14),
+            minor: RgbaColor::rgb(0x2A, 0x2D, 0x33),
+            major: RgbaColor::rgb(0xD9, 0x42, 0x26),
+            border: RgbaColor::rgb(0xF5, 0xF5, 0xF5),
+            guide: RgbaColor::new(0xF5, 0xF5, 0xF5, 0x2A),
+            text: RgbaColor::rgb(0xF5, 0xF5, 0xF5),
+            shadow_tint: RgbaColor::rgb(0x05, 0x05, 0x06),
+        },
+        PaletteId::SwissOledBlack => ResolvedPalette {
+            surface: RgbaColor::rgb(0x00, 0x00, 0x00),
+            minor: RgbaColor::rgb(0x22, 0x22, 0x22),
+            major: RgbaColor::rgb(0xEA, 0xEA, 0xEA),
+            border: RgbaColor::rgb(0xEA, 0xEA, 0xEA),
+            guide: RgbaColor::new(0xEA, 0xEA, 0xEA, 0x28),
+            text: RgbaColor::rgb(0xEA, 0xEA, 0xEA),
+            shadow_tint: RgbaColor::rgb(0x00, 0x00, 0x00),
         },
         PaletteId::Custom(custom) => {
             let surface = parse_hex_color(&custom.surface)?;

@@ -1,4 +1,7 @@
-use crate::config::{MatConfig, RenderError, RuntimeState, SolarSyncConfig};
+use crate::calendar::math::resolve_effective_date;
+use crate::config::{
+    AppMode, MatConfig, RenderError, RuntimeState, SolarSyncConfig, YearProgressMode,
+};
 use crate::geometry::{validate_display, DisplayGeometry};
 use crate::palette::{resolve_palette, PaletteId};
 
@@ -159,6 +162,34 @@ pub fn compute_state_hash(
         }
     }
 
+    // Only alter the canonical byte stream when opted in so default golden hashes stay pinned.
+    if cfg.dpi_aware_chrome {
+        hasher.update(&[0xDC, 1]);
+    }
+
+    // Domain-tagged calendar state: untouched for CuttingMat mode so existing golden hashes match.
+    if cfg.app_mode != AppMode::CuttingMat {
+        let date = resolve_effective_date(&cfg.calendar, runtime);
+        let (wa, wb) = cfg.calendar.weekend_rule.as_days();
+        hasher.update(b"gridmat-cal-v1");
+        hasher.update(&[
+            cfg.app_mode as u8,
+            cfg.calendar.style as u8,
+            wa,
+            wb,
+            u8::from(cfg.calendar.show_today_highlight),
+            u8::from(cfg.calendar.show_date_stream_on_tablet),
+            cfg.calendar.progress_mode as u8,
+        ]);
+        hasher.update(&date.year.to_le_bytes());
+        hasher.update(&[date.month]);
+        if cfg.calendar.show_today_highlight
+            || cfg.calendar.progress_mode == YearProgressMode::LiveExact
+        {
+            hasher.update(&[date.day]);
+        }
+    }
+
     Ok(*hasher.finalize().as_bytes())
 }
 
@@ -192,6 +223,10 @@ fn palette_tag(id: &PaletteId) -> u8 {
         PaletteId::WarmStudioCream => 2,
         PaletteId::DraftingSlateBlue => 3,
         PaletteId::TerracottaClay => 4,
+        PaletteId::SwissVermilion => 6,
+        PaletteId::SwissForestGreen => 7,
+        PaletteId::SwissObsidianAccent => 8,
+        PaletteId::SwissOledBlack => 9,
         PaletteId::Custom(_) => 5,
     }
 }
@@ -253,5 +288,49 @@ mod tests {
         cfg2.target_cell_px = 48;
         let h3 = compute_state_hash(&d, &cfg2, &rt1).ok();
         assert_ne!(h1, h3);
+    }
+
+    #[test]
+    fn swiss_calendar_static_month_changes_hash_only_twelve_times_per_year() {
+        let d = DisplayGeometry::new("DP-1", 1920, 1080);
+        let mut cfg = MatConfig {
+            app_mode: AppMode::SwissCalendar,
+            palette: PaletteId::SwissVermilion,
+            ..MatConfig::default()
+        };
+        cfg.oled_shift.enabled = false;
+        cfg.calendar.show_today_highlight = false;
+        cfg.calendar.progress_mode = YearProgressMode::MonthlyRange;
+
+        let mut distinct = std::collections::HashSet::new();
+        let jan1 = crate::calendar::math::days_from_civil(2027, 1, 1);
+        for offset in 0..365 {
+            let rt = RuntimeState {
+                timestamp_secs: ((jan1 + offset) * 86_400 + 43_200) as u64,
+                ..RuntimeState::default()
+            };
+            if let Ok(h) = compute_state_hash(&d, &cfg, &rt) {
+                distinct.insert(h);
+            }
+        }
+        assert_eq!(
+            distinct.len(),
+            12,
+            "static month mode must render at most 12 times/year"
+        );
+
+        // Enabling today highlight changes hash once per day.
+        cfg.calendar.show_today_highlight = true;
+        let mut daily = std::collections::HashSet::new();
+        for offset in 0..31 {
+            let rt = RuntimeState {
+                timestamp_secs: ((jan1 + offset) * 86_400 + 43_200) as u64,
+                ..RuntimeState::default()
+            };
+            if let Ok(h) = compute_state_hash(&d, &cfg, &rt) {
+                daily.insert(h);
+            }
+        }
+        assert_eq!(daily.len(), 31);
     }
 }

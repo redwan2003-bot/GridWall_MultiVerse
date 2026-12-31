@@ -162,6 +162,19 @@ pub fn compute_oled_shift(
     )
 }
 
+/// Returns the UI chrome scale factor for ruler gutters, labels, ticks, and guides.
+///
+/// Always returns `1.0` unless `cfg.dpi_aware_chrome` is enabled so desktop/golden
+/// layouts remain bit-identical by default.
+#[inline]
+pub(crate) fn effective_ui_scale(display: &DisplayGeometry, cfg: &MatConfig) -> f32 {
+    if cfg.dpi_aware_chrome {
+        display.scale_factor.clamp(1.0, 4.0)
+    } else {
+        1.0
+    }
+}
+
 /// Computes safe-area, ruler gutter, symmetric/physical grid geometry, and OLED shift.
 pub fn compute_layout(
     display: &DisplayGeometry,
@@ -170,6 +183,7 @@ pub fn compute_layout(
 ) -> Result<GridLayout, RenderError> {
     let _ = validate_display(display)?;
     let cfg = config.clamped();
+    let ui_scale = effective_ui_scale(display, &cfg);
 
     let inset_h = display
         .safe_insets
@@ -198,11 +212,12 @@ pub fn compute_layout(
     };
 
     // Reserve symmetric ruler gutter when edge rulers are enabled and display is large enough.
+    let min_dim = (MIN_DIM_FOR_GUTTER_PX as f32 * ui_scale).round() as u32;
     let gutter = if cfg.ruler_placement != RulerPlacement::None
-        && usable_rect.width >= MIN_DIM_FOR_GUTTER_PX
-        && usable_rect.height >= MIN_DIM_FOR_GUTTER_PX
+        && usable_rect.width >= min_dim
+        && usable_rect.height >= min_dim
     {
-        DEFAULT_RULER_GUTTER_PX
+        (DEFAULT_RULER_GUTTER_PX as f32 * ui_scale).round() as u32
     } else {
         0
     };

@@ -175,13 +175,30 @@ impl Win32SyncHelper {
     }
 }
 
+/// Decodes a Win32 `GetTimeZoneInformation` result into local UTC offset minutes (`-720..=840`).
+///
+/// Windows expresses `Bias` as `UTC = local + Bias`, so positive UTC offsets (e.g. Dhaka `+06:00`)
+/// carry negative `Bias` (`-360`). Returns `0` when `rc == TIME_ZONE_ID_INVALID`.
+pub fn decode_win32_tzi_offset_minutes(rc: u32, bias: i32, std_bias: i32, dst_bias: i32) -> i32 {
+    const TIME_ZONE_ID_INVALID: u32 = 0xFFFF_FFFF;
+    if rc == TIME_ZONE_ID_INVALID {
+        return 0;
+    }
+    let season = match rc {
+        1 => std_bias,
+        2 => dst_bias,
+        _ => 0,
+    };
+    (-(bias.saturating_add(season))).clamp(-720, 840)
+}
+
 #[cfg(target_os = "windows")]
 pub mod native {
     use std::collections::HashMap;
     use std::ffi::c_void;
     use std::path::Path;
     use std::ptr;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
     use std::sync::{mpsc, Mutex, Once, OnceLock};
     use std::thread::JoinHandle;
 
@@ -189,7 +206,8 @@ pub mod native {
 
     use super::{
         classify_wm_settingchange, compute_taskbar_insets, decode_apps_use_light_theme,
-        extract_display_reg_subkey, parse_edid_physical_mm, Win32SyncHelper, WinRect,
+        decode_win32_tzi_offset_minutes, extract_display_reg_subkey, parse_edid_physical_mm,
+        Win32SyncHelper, WinRect,
     };
     use crate::sync_engine::{
         ApplyError, DisplayEvent, DisplayProvider, SyncError, WallpaperApplier,
@@ -201,12 +219,18 @@ pub mod native {
     const WM_DESTROY: u32 = 0x0002;
     const WM_CLOSE: u32 = 0x0010;
     const WM_DISPLAYCHANGE: u32 = 0x007E;
+    const WM_TIMECHANGE: u32 = 0x001E;
     const WM_DPICHANGED: u32 = 0x02E0;
     const WM_SETTINGCHANGE: u32 = 0x001A;
     const WM_POWERBROADCAST: u32 = 0x0218;
     const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
     const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
     const WTS_SESSION_UNLOCK: usize = 0x0008;
+    const WAIT_OBJECT_0: u32 = 0;
+    const INFINITE: u32 = 0xFFFF_FFFF;
+    const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: u32 = 0x0000_0002;
+    const TIMER_ALL_ACCESS: u32 = 0x001F_0003;
+    const UNIX_TO_FILETIME_SECS: i64 = 11_644_473_600;
     const NOTIFY_FOR_THIS_SESSION: u32 = 0;
     const EDD_GET_DEVICE_INTERFACE_NAME: u32 = 0x0000_0001;
     const DWPOS_CENTER: i32 = 0;
@@ -395,6 +419,50 @@ pub mod native {
             -> i32;
     }
 
+    #[repr(C)]
+    struct TimeZoneInformation {
+        bias: i32,
+        standard_name: [u16; 32],
+        standard_date: [u16; 8],
+        standard_bias: i32,
+        daylight_name: [u16; 32],
+        daylight_date: [u16; 8],
+        daylight_bias: i32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetTimeZoneInformation(lp_time_zone_information: *mut TimeZoneInformation) -> u32;
+        fn CreateWaitableTimerExW(
+            timer_attributes: *mut c_void,
+            timer_name: *const u16,
+            flags: u32,
+            desired_access: u32,
+        ) -> isize;
+        fn SetWaitableTimer(
+            timer: isize,
+            due_time: *const i64,
+            period: i32,
+            completion_routine: *mut c_void,
+            arg: *mut c_void,
+            resume: i32,
+        ) -> i32;
+        fn CreateEventW(
+            event_attributes: *mut c_void,
+            manual_reset: i32,
+            initial_state: i32,
+            name: *const u16,
+        ) -> isize;
+        fn SetEvent(event: isize) -> i32;
+        fn WaitForMultipleObjects(
+            count: u32,
+            handles: *const isize,
+            wait_all: i32,
+            milliseconds: u32,
+        ) -> u32;
+        fn CloseHandle(object: isize) -> i32;
+    }
+
     #[link(name = "ole32")]
     extern "system" {
         fn CoInitializeEx(reserved: *mut c_void, co_init: u32) -> i32;
@@ -411,9 +479,26 @@ pub mod native {
     type WinListenerChannel = (mpsc::Sender<DisplayEvent>, u32);
 
     static WIN_TX: OnceLock<Mutex<Option<WinListenerChannel>>> = OnceLock::new();
+    static WIN_TIMER_REARM: AtomicIsize = AtomicIsize::new(0);
     static MONITOR_RECTS: OnceLock<Mutex<HashMap<String, WinRect>>> = OnceLock::new();
     static DPI_INIT: Once = Once::new();
     static COM_NEEDS_REINIT: AtomicBool = AtomicBool::new(false);
+
+    /// Queries the active Windows local UTC offset in minutes via `GetTimeZoneInformation`.
+    pub fn query_windows_tz_offset_minutes() -> i32 {
+        let mut tzi = TimeZoneInformation {
+            bias: 0,
+            standard_name: [0u16; 32],
+            standard_date: [0u16; 8],
+            standard_bias: 0,
+            daylight_name: [0u16; 32],
+            daylight_date: [0u16; 8],
+            daylight_bias: 0,
+        };
+        // SAFETY: `tzi` is fully initialized with the exact Win32 `TIME_ZONE_INFORMATION` layout.
+        let rc = unsafe { GetTimeZoneInformation(&mut tzi) };
+        decode_win32_tzi_offset_minutes(rc, tzi.bias, tzi.standard_bias, tzi.daylight_bias)
+    }
 
     /// Opts the process into Per-Monitor V2 DPI awareness so monitor rects and taskbar insets
     /// are reported in true physical pixels under fractional scaling (125%/150%/175%).
@@ -427,14 +512,25 @@ pub mod native {
         });
     }
 
-    /// Guard that posts `WM_CLOSE` to the hidden `HWND_MESSAGE` window and joins its thread.
+    /// Guard that posts `WM_CLOSE` to the hidden top-level tool window, stops the
+    /// `CreateWaitableTimerExW` midnight timer thread, and joins both cleanly.
     pub struct WindowsListenerGuard {
         hwnd: isize,
+        stop_event: isize,
+        rearm_event: isize,
         join: Option<JoinHandle<()>>,
+        timer_join: Option<JoinHandle<()>>,
     }
 
     impl Drop for WindowsListenerGuard {
         fn drop(&mut self) {
+            WIN_TIMER_REARM.store(0, Ordering::SeqCst);
+            if self.stop_event != 0 {
+                // SAFETY: `self.stop_event` is a live manual-reset event created by `CreateEventW`.
+                unsafe {
+                    let _ = SetEvent(self.stop_event);
+                }
+            }
             if self.hwnd != 0 {
                 // SAFETY: Posting `WM_CLOSE` to a valid listener window triggers `DestroyWindow`
                 // and `PostQuitMessage(0)` on the owning thread so `GetMessageW` exits cleanly.
@@ -442,10 +538,95 @@ pub mod native {
                     PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
                 }
             }
+            if let Some(handle) = self.timer_join.take() {
+                let _ = handle.join();
+            }
             if let Some(handle) = self.join.take() {
                 let _ = handle.join();
             }
+            if self.rearm_event != 0 {
+                // SAFETY: Both threads have joined, so closing `rearm_event` cannot race.
+                unsafe {
+                    let _ = CloseHandle(self.rearm_event);
+                }
+                self.rearm_event = 0;
+            }
+            if self.stop_event != 0 {
+                // SAFETY: Timer thread has joined, so closing `stop_event` cannot race.
+                unsafe {
+                    let _ = CloseHandle(self.stop_event);
+                }
+                self.stop_event = 0;
+            }
         }
+    }
+
+    /// Spawns a zero-polling kernel waitable timer (`CreateWaitableTimerExW`) aligned to the
+    /// next local `00:00:01` UTC `FILETIME`. Re-arms dynamically on rollover, `WM_TIMECHANGE`,
+    /// and `PBT_APMRESUMEAUTOMATIC` using the live Windows timezone offset.
+    fn spawn_midnight_waitable_timer(
+        tx: mpsc::Sender<DisplayEvent>,
+        stop_event: isize,
+        rearm_event: isize,
+    ) -> Option<JoinHandle<()>> {
+        // SAFETY: Creates an unnamed anonymous waitable timer with high-resolution flag.
+        let timer = unsafe {
+            CreateWaitableTimerExW(
+                ptr::null_mut(),
+                ptr::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        if timer == 0 {
+            return None;
+        }
+
+        std::thread::Builder::new()
+            .name("gridmat-win32-midnight".to_string())
+            .spawn(move || {
+                let handles = [stop_event, rearm_event, timer];
+                loop {
+                    let now_secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let tz_offset_minutes = query_windows_tz_offset_minutes();
+                    let target_utc =
+                        cuttingmat_core::next_local_midnight_utc_secs(now_secs, tz_offset_minutes);
+                    let due_ft = (target_utc as i64)
+                        .saturating_add(UNIX_TO_FILETIME_SECS)
+                        .saturating_mul(10_000_000);
+                    // SAFETY: `timer` is live and `due_ft` points to an initialized stack `i64`.
+                    let armed = unsafe {
+                        SetWaitableTimer(timer, &due_ft, 0, ptr::null_mut(), ptr::null_mut(), 0)
+                    };
+                    if armed == 0 {
+                        break;
+                    }
+                    // SAFETY: All three handles remain live for the duration of this thread.
+                    let waited =
+                        unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, INFINITE) };
+                    if waited == WAIT_OBJECT_0 {
+                        break;
+                    }
+                    if waited == WAIT_OBJECT_0 + 1 {
+                        continue;
+                    }
+                    if waited == WAIT_OBJECT_0 + 2 {
+                        if tx.send(DisplayEvent::DateChanged).is_err() {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                // SAFETY: `timer` is owned exclusively by this thread and closed once on exit.
+                unsafe {
+                    let _ = CloseHandle(timer);
+                }
+            })
+            .ok()
     }
 
     fn utf16_nul(s: &str) -> Vec<u16> {
@@ -582,8 +763,25 @@ pub mod native {
                     } else {
                         match msg {
                             WM_DISPLAYCHANGE | WM_DPICHANGED => Some(DisplayEvent::DisplayChanged),
+                            WM_TIMECHANGE => {
+                                let rearm = WIN_TIMER_REARM.load(Ordering::SeqCst);
+                                if rearm != 0 {
+                                    // SAFETY: `rearm` stays live until `WindowsListenerGuard::drop` joins threads.
+                                    unsafe {
+                                        let _ = SetEvent(rearm);
+                                    }
+                                }
+                                Some(DisplayEvent::TimeChanged)
+                            }
                             WM_SETTINGCHANGE => Some(classify_wm_settingchange(w_param)),
                             WM_POWERBROADCAST if w_param == PBT_APMRESUMEAUTOMATIC => {
+                                let rearm = WIN_TIMER_REARM.load(Ordering::SeqCst);
+                                if rearm != 0 {
+                                    // SAFETY: `rearm` stays live until `WindowsListenerGuard::drop` joins threads.
+                                    unsafe {
+                                        let _ = SetEvent(rearm);
+                                    }
+                                }
                                 Some(DisplayEvent::WakeFromSleep)
                             }
                             WM_WTSSESSION_CHANGE if w_param == WTS_SESSION_UNLOCK => {
@@ -619,6 +817,7 @@ pub mod native {
         let taskbar_created_msg = unsafe { RegisterWindowMessageW(taskbar_msg_name.as_ptr()) };
 
         let cell = WIN_TX.get_or_init(|| Mutex::new(None));
+        let timer_tx = tx.clone();
         *cell
             .lock()
             .map_err(|_| SyncError::EnumerationFailed("Win32 listener lock poisoned".into()))? =
@@ -697,9 +896,25 @@ pub mod native {
             .map_err(|_| SyncError::EnumerationFailed("Win32 listener exited prematurely".into()))?
             .map_err(SyncError::EnumerationFailed)?;
 
+        // SAFETY: Creates unnamed stop (manual-reset) and rearm (auto-reset) events owned by guard.
+        let stop_event = unsafe { CreateEventW(ptr::null_mut(), 1, 0, ptr::null()) };
+        // SAFETY: Creates unnamed auto-reset rearm event closed after both threads join.
+        let rearm_event = unsafe { CreateEventW(ptr::null_mut(), 0, 0, ptr::null()) };
+        if rearm_event != 0 {
+            WIN_TIMER_REARM.store(rearm_event, Ordering::SeqCst);
+        }
+        let timer_join = if stop_event != 0 && rearm_event != 0 {
+            spawn_midnight_waitable_timer(timer_tx, stop_event, rearm_event)
+        } else {
+            None
+        };
+
         Ok(WindowsListenerGuard {
             hwnd,
+            stop_event,
+            rearm_event,
             join: Some(join),
+            timer_join,
         })
     }
 
@@ -1113,10 +1328,23 @@ mod tests {
         assert!(extract_display_reg_subkey(r"\\?\DISPLAY#DELA1B2#").is_none());
     }
 
+    #[test]
+    fn decodes_win32_tzi_offsets_and_invalid_sentinel() {
+        assert_eq!(decode_win32_tzi_offset_minutes(0, 0, 0, 0), 0);
+        // Asia/Dhaka (+06:00) has Bias = -360.
+        assert_eq!(decode_win32_tzi_offset_minutes(1, -360, 0, 0), 360);
+        // America/New_York EDT (-04:00): Bias = 300, DaylightBias = -60, rc = 2.
+        assert_eq!(decode_win32_tzi_offset_minutes(2, 300, 0, -60), -240);
+        // TIME_ZONE_ID_INVALID falls back to UTC (0).
+        assert_eq!(decode_win32_tzi_offset_minutes(0xFFFF_FFFF, -360, 0, 0), 0);
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
     fn native_windows_enumeration_and_dark_mode_succeed() {
         let _dark = native::query_windows_dark_mode();
+        let tz = native::query_windows_tz_offset_minutes();
+        assert!((-720..=840).contains(&tz));
         let displays =
             native::enumerate_windows_displays().expect("Windows display enumeration must succeed");
         for d in &displays {

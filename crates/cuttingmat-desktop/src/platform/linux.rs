@@ -26,6 +26,24 @@ pub enum LinuxCompositor {
     Headless,
 }
 
+/// Queries the active Linux local timezone offset in minutes from `/etc/localtime`
+/// using the pure-Rust TZif parser (zero `unsafe`, bounded to `64 KiB`).
+pub fn query_linux_tz_offset_minutes() -> i32 {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open("/etc/localtime") else {
+        return 0;
+    };
+    let mut buf = Vec::new();
+    if file.take(65_536).read_to_end(&mut buf).is_err() {
+        return 0;
+    }
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    cuttingmat_core::parse_tzif_offset_minutes(&buf, now_secs as i64).unwrap_or(0)
+}
+
 /// Detects the active Linux compositor from standard desktop session environment variables.
 pub fn detect_compositor() -> LinuxCompositor {
     let wayland = std::env::var("WAYLAND_DISPLAY").ok();
@@ -729,6 +747,51 @@ pub mod native {
             })
             .map_err(|e| {
                 SyncError::EnumerationFailed(format!("spawn Wayland thread failed: {e}"))
+            })?;
+        Ok(())
+    }
+
+    /// Spawns a shell-free D-Bus `org.freedesktop.login1` sleep/wake listener (`PrepareForSleep(false)`)
+    /// so suspended Linux laptops immediately reconcile calendar rollover upon wake.
+    pub fn spawn_login1_wake_listener(tx: mpsc::Sender<DisplayEvent>) -> Result<(), SyncError> {
+        if !super::binary_in_path("gdbus") {
+            return Err(SyncError::EnumerationFailed("gdbus not available".into()));
+        }
+        let mut child = std::process::Command::new("gdbus")
+            .args([
+                "monitor",
+                "--system",
+                "--dest",
+                "org.freedesktop.login1",
+                "--object-path",
+                "/org/freedesktop/login1",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| SyncError::EnumerationFailed(format!("gdbus spawn failed: {e}")))?;
+
+        let Some(stdout) = child.stdout.take() else {
+            return Err(SyncError::EnumerationFailed("gdbus stdout missing".into()));
+        };
+
+        std::thread::Builder::new()
+            .name("gridmat-login1-wake".to_string())
+            .spawn(move || {
+                use std::io::{BufRead, BufReader};
+                let reader = BufReader::new(stdout);
+                for line in reader.lines().map_while(Result::ok) {
+                    if line.contains("PrepareForSleep") && line.contains("false") {
+                        if tx.send(DisplayEvent::WakeFromSleep).is_err() {
+                            break;
+                        }
+                    }
+                }
+                let _ = child.wait();
+            })
+            .map_err(|e| {
+                SyncError::EnumerationFailed(format!("spawn login1 thread failed: {e}"))
             })?;
         Ok(())
     }

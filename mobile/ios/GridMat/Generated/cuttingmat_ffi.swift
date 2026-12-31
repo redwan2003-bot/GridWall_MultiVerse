@@ -654,6 +654,79 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
+ * Configuration specific to the Swiss Typographic Calendar Engine.
+ */
+public struct FfiCalendarConfig: Equatable, Hashable {
+    public var style: FfiCalendarStyle
+    public var weekendRule: FfiWeekendRule
+    public var showTodayHighlight: Bool
+    public var showDateStreamOnTablet: Bool
+    public var progressMode: FfiYearProgressMode
+    public var tzOffsetMinutes: Int32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(style: FfiCalendarStyle, weekendRule: FfiWeekendRule, showTodayHighlight: Bool, showDateStreamOnTablet: Bool, progressMode: FfiYearProgressMode, tzOffsetMinutes: Int32) {
+        self.style = style
+        self.weekendRule = weekendRule
+        self.showTodayHighlight = showTodayHighlight
+        self.showDateStreamOnTablet = showDateStreamOnTablet
+        self.progressMode = progressMode
+        self.tzOffsetMinutes = tzOffsetMinutes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FfiCalendarConfig: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiCalendarConfig: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiCalendarConfig {
+        return
+            try FfiCalendarConfig(
+                style: FfiConverterTypeFfiCalendarStyle.read(from: &buf), 
+                weekendRule: FfiConverterTypeFfiWeekendRule.read(from: &buf), 
+                showTodayHighlight: FfiConverterBool.read(from: &buf), 
+                showDateStreamOnTablet: FfiConverterBool.read(from: &buf), 
+                progressMode: FfiConverterTypeFfiYearProgressMode.read(from: &buf), 
+                tzOffsetMinutes: FfiConverterInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiCalendarConfig, into buf: inout [UInt8]) {
+        FfiConverterTypeFfiCalendarStyle.write(value.style, into: &buf)
+        FfiConverterTypeFfiWeekendRule.write(value.weekendRule, into: &buf)
+        FfiConverterBool.write(value.showTodayHighlight, into: &buf)
+        FfiConverterBool.write(value.showDateStreamOnTablet, into: &buf)
+        FfiConverterTypeFfiYearProgressMode.write(value.progressMode, into: &buf)
+        FfiConverterInt32.write(value.tzOffsetMinutes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCalendarConfig_lift(_ buf: RustBuffer) throws -> FfiCalendarConfig {
+    return try FfiConverterTypeFfiCalendarConfig.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFfiCalendarConfig_lower(_ value: FfiCalendarConfig) -> RustBuffer {
+    return FfiConverterTypeFfiCalendarConfig.lower(value)
+}
+
+
+/**
  * Target display properties supplied by Android or iOS shells.
  */
 public struct FfiDisplayGeometry: Equatable, Hashable {
@@ -900,10 +973,13 @@ public struct FfiMatConfig: Equatable, Hashable {
     public var solarSync: FfiSolarSyncConfig
     public var creditCardWidthPx: Double?
     public var debugOverlay: Bool
+    public var dpiAwareChrome: Bool
+    public var appMode: FfiAppMode
+    public var calendar: FfiCalendarConfig
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(visualMode: FfiVisualMode, shadowProfile: FfiShadowProfile, shadowAngleDeg: Float, shadowSoftness: Float, shadowOpacity: Float, grainOpacity: Float, paletteId: String, lightPaletteId: String, darkPaletteId: String, themeMode: FfiThemeMode, alignmentMode: FfiAlignmentMode, targetCellPx: UInt32, gridVariant: FfiGridVariant, measurementSystem: FfiMeasurementSystem, rulerPlacement: FfiRulerPlacement, showMicroTicks: Bool, showAngleGuides: Bool, showCenterCrosshair: Bool, paperGuides: [FfiPaperGuide], cornerStamp: String?, userPaddingPx: UInt32, oledShift: FfiOledShiftConfig, solarSync: FfiSolarSyncConfig, creditCardWidthPx: Double?, debugOverlay: Bool) {
+    public init(visualMode: FfiVisualMode, shadowProfile: FfiShadowProfile, shadowAngleDeg: Float, shadowSoftness: Float, shadowOpacity: Float, grainOpacity: Float, paletteId: String, lightPaletteId: String, darkPaletteId: String, themeMode: FfiThemeMode, alignmentMode: FfiAlignmentMode, targetCellPx: UInt32, gridVariant: FfiGridVariant, measurementSystem: FfiMeasurementSystem, rulerPlacement: FfiRulerPlacement, showMicroTicks: Bool, showAngleGuides: Bool, showCenterCrosshair: Bool, paperGuides: [FfiPaperGuide], cornerStamp: String?, userPaddingPx: UInt32, oledShift: FfiOledShiftConfig, solarSync: FfiSolarSyncConfig, creditCardWidthPx: Double?, debugOverlay: Bool, dpiAwareChrome: Bool, appMode: FfiAppMode, calendar: FfiCalendarConfig) {
         self.visualMode = visualMode
         self.shadowProfile = shadowProfile
         self.shadowAngleDeg = shadowAngleDeg
@@ -929,6 +1005,9 @@ public struct FfiMatConfig: Equatable, Hashable {
         self.solarSync = solarSync
         self.creditCardWidthPx = creditCardWidthPx
         self.debugOverlay = debugOverlay
+        self.dpiAwareChrome = dpiAwareChrome
+        self.appMode = appMode
+        self.calendar = calendar
     }
 
     
@@ -971,7 +1050,10 @@ public struct FfiConverterTypeFfiMatConfig: FfiConverterRustBuffer {
                 oledShift: FfiConverterTypeFfiOledShiftConfig.read(from: &buf), 
                 solarSync: FfiConverterTypeFfiSolarSyncConfig.read(from: &buf), 
                 creditCardWidthPx: FfiConverterOptionDouble.read(from: &buf), 
-                debugOverlay: FfiConverterBool.read(from: &buf)
+                debugOverlay: FfiConverterBool.read(from: &buf), 
+                dpiAwareChrome: FfiConverterBool.read(from: &buf), 
+                appMode: FfiConverterTypeFfiAppMode.read(from: &buf), 
+                calendar: FfiConverterTypeFfiCalendarConfig.read(from: &buf)
         )
     }
 
@@ -1001,6 +1083,9 @@ public struct FfiConverterTypeFfiMatConfig: FfiConverterRustBuffer {
         FfiConverterTypeFfiSolarSyncConfig.write(value.solarSync, into: &buf)
         FfiConverterOptionDouble.write(value.creditCardWidthPx, into: &buf)
         FfiConverterBool.write(value.debugOverlay, into: &buf)
+        FfiConverterBool.write(value.dpiAwareChrome, into: &buf)
+        FfiConverterTypeFfiAppMode.write(value.appMode, into: &buf)
+        FfiConverterTypeFfiCalendarConfig.write(value.calendar, into: &buf)
     }
 }
 
@@ -1556,6 +1641,172 @@ public func FfiConverterTypeFfiAlignmentMode_lift(_ buf: RustBuffer) throws -> F
 #endif
 @Sendable public func FfiConverterTypeFfiAlignmentMode_lower(_ value: FfiAlignmentMode) -> RustBuffer {
     return FfiConverterTypeFfiAlignmentMode.lower(value)
+}
+
+
+
+/**
+ * Top-level rendering mode for GridMat.
+ */
+
+public enum FfiAppMode: Equatable, Hashable {
+    
+    case cuttingMat
+    case swissCalendar
+    case hybrid
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FfiAppMode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiAppMode: FfiConverterRustBuffer {
+    typealias SwiftType = FfiAppMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiAppMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .cuttingMat
+        
+        case 2: return .swissCalendar
+        
+        case 3: return .hybrid
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiAppMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .cuttingMat:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .swissCalendar:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .hybrid:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiAppMode_lift(_ buf: RustBuffer) throws -> FfiAppMode {
+    return try FfiConverterTypeFfiAppMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFfiAppMode_lower(_ value: FfiAppMode) -> RustBuffer {
+    return FfiConverterTypeFfiAppMode.lower(value)
+}
+
+
+
+/**
+ * Swiss Typographic Calendar layout variant.
+ */
+
+public enum FfiCalendarStyle: Equatable, Hashable {
+    
+    case auto
+    case style1GeometricCrop
+    case style2EditorialRuled
+    case portraitMobile
+    case foldableTablet
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FfiCalendarStyle: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiCalendarStyle: FfiConverterRustBuffer {
+    typealias SwiftType = FfiCalendarStyle
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiCalendarStyle {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .auto
+        
+        case 2: return .style1GeometricCrop
+        
+        case 3: return .style2EditorialRuled
+        
+        case 4: return .portraitMobile
+        
+        case 5: return .foldableTablet
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiCalendarStyle, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .auto:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .style1GeometricCrop:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .style2EditorialRuled:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .portraitMobile:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .foldableTablet:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCalendarStyle_lift(_ buf: RustBuffer) throws -> FfiCalendarStyle {
+    return try FfiConverterTypeFfiCalendarStyle.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFfiCalendarStyle_lower(_ value: FfiCalendarStyle) -> RustBuffer {
+    return FfiConverterTypeFfiCalendarStyle.lower(value)
 }
 
 
@@ -2137,6 +2388,7 @@ public enum FfiShadowProfile: Equatable, Hashable {
     case windowBlinds
     case botanicalCanopy
     case studioVignette
+    case diagonalDappled
 
 
 
@@ -2164,6 +2416,8 @@ public struct FfiConverterTypeFfiShadowProfile: FfiConverterRustBuffer {
         
         case 3: return .studioVignette
         
+        case 4: return .diagonalDappled
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -2182,6 +2436,10 @@ public struct FfiConverterTypeFfiShadowProfile: FfiConverterRustBuffer {
         
         case .studioVignette:
             writeInt(&buf, Int32(3))
+        
+        
+        case .diagonalDappled:
+            writeInt(&buf, Int32(4))
         
         }
     }
@@ -2345,6 +2603,144 @@ public func FfiConverterTypeFfiVisualMode_lift(_ buf: RustBuffer) throws -> FfiV
 #endif
 @Sendable public func FfiConverterTypeFfiVisualMode_lower(_ value: FfiVisualMode) -> RustBuffer {
     return FfiConverterTypeFfiVisualMode.lower(value)
+}
+
+
+
+/**
+ * Configurable weekend pair used for editorial weekend counts.
+ */
+
+public enum FfiWeekendRule: Equatable, Hashable {
+    
+    case satSun
+    case friSat
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FfiWeekendRule: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiWeekendRule: FfiConverterRustBuffer {
+    typealias SwiftType = FfiWeekendRule
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiWeekendRule {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .satSun
+        
+        case 2: return .friSat
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiWeekendRule, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .satSun:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .friSat:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiWeekendRule_lift(_ buf: RustBuffer) throws -> FfiWeekendRule {
+    return try FfiConverterTypeFfiWeekendRule.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFfiWeekendRule_lower(_ value: FfiWeekendRule) -> RustBuffer {
+    return FfiConverterTypeFfiWeekendRule.lower(value)
+}
+
+
+
+/**
+ * Year-completion progress display mode.
+ */
+
+public enum FfiYearProgressMode: Equatable, Hashable {
+    
+    case monthlyRange
+    case liveExact
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FfiYearProgressMode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiYearProgressMode: FfiConverterRustBuffer {
+    typealias SwiftType = FfiYearProgressMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiYearProgressMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .monthlyRange
+        
+        case 2: return .liveExact
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiYearProgressMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .monthlyRange:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .liveExact:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiYearProgressMode_lift(_ buf: RustBuffer) throws -> FfiYearProgressMode {
+    return try FfiConverterTypeFfiYearProgressMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFfiYearProgressMode_lower(_ value: FfiYearProgressMode) -> RustBuffer {
+    return FfiConverterTypeFfiYearProgressMode.lower(value)
 }
 
 
@@ -2535,6 +2931,16 @@ public func listCuratedPalettes() -> [FfiPaletteInfo]  {
 })
 }
 /**
+ * Lists metadata for the 4 built-in Swiss Typographic Calendar colorways.
+ */
+public func listSwissPalettes() -> [FfiPaletteInfo]  {
+    return try!  FfiConverterSequenceTypeFfiPaletteInfo.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cuttingmat_ffi_fn_func_list_swiss_palettes(uniffiCallStatus
+    )
+})
+}
+/**
  * Renders an RGBA8 PNG buffer only if the effective `blake3` state hash changed.
  */
 public func renderPngIfChanged(display: FfiDisplayGeometry, config: FfiMatConfig, runtime: FfiRuntimeState, lastHash: Data?)throws  -> FfiRenderResult  {
@@ -2599,6 +3005,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cuttingmat_ffi_checksum_func_list_curated_palettes() != 15125) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cuttingmat_ffi_checksum_func_list_swiss_palettes() != 13478) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cuttingmat_ffi_checksum_func_render_png_if_changed() != 444) {

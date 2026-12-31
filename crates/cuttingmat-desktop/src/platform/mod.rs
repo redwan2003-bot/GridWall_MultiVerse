@@ -9,6 +9,26 @@ pub mod linux;
 pub mod macos;
 pub mod windows;
 
+/// Queries the active OS local timezone UTC offset in minutes (`-720..=840`).
+pub fn query_local_tz_offset_minutes() -> i32 {
+    #[cfg(target_os = "windows")]
+    {
+        windows::native::query_windows_tz_offset_minutes()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::native::query_macos_tz_offset_minutes()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::query_linux_tz_offset_minutes()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        0
+    }
+}
+
 /// Validates an OS monitor identifier before passing it to any external setter or map key.
 ///
 /// Permits only `[A-Za-z0-9._:-]+` with length `1..=64` and rejects leading `-` (flag injection).

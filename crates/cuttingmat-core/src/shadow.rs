@@ -83,6 +83,9 @@ pub fn apply_shadow_pass(
         ShadowProfile::StudioVignette => {
             apply_studio_vignette(pixels, width, height, ang, soft, &channel_luts, s2l, l2s_q8);
         }
+        ShadowProfile::DiagonalDappled => {
+            apply_diagonal_dappled(pixels, width, height, ang, soft, &channel_luts, s2l, l2s_q8);
+        }
     }
 }
 
@@ -468,6 +471,101 @@ fn apply_studio_vignette(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
+fn apply_diagonal_dappled(
+    pixels: &mut [u8],
+    width: usize,
+    height: usize,
+    angle_rad: f32,
+    softness: f32,
+    luts: &ShadowChannelLuts,
+    s2l: &[u16; 256],
+    l2s_q8: &[u16; 4097],
+) {
+    // Soft diagonal window-mullion bands fused with a low-res organic penumbra field.
+    let field = build_canopy_field(angle_rad + 0.22, softness.max(0.45));
+    let min_dim = width.min(height).max(1) as f32;
+    let period_px = (min_dim / 3.4).max(48.0);
+    let scale = (LUT_LEN as f32) / period_px;
+    let cos_t = angle_rad.cos() * scale;
+    let sin_t = angle_rad.sin() * scale;
+
+    let mut band_lut = [0u16; LUT_LEN];
+    let edge_w = 0.14 + softness * 0.28;
+    for (i, slot) in band_lut.iter_mut().enumerate() {
+        let phase = i as f32 / LUT_LEN as f32;
+        let dist = (phase - 0.5).abs();
+        let occ = 1.0 - smoothstep(0.24 - edge_w * 0.5, 0.24 + edge_w * 0.5, dist);
+        *slot = (occ.clamp(0.0, 1.0) * 580.0).round() as u16;
+    }
+
+    let x_proj: Vec<i32> = (0..width)
+        .map(|x| (x as f32 * cos_t * 1024.0) as i32)
+        .collect();
+    let y_proj: Vec<i32> = (0..height)
+        .map(|y| (y as f32 * sin_t * 1024.0) as i32)
+        .collect();
+    let x_map: Vec<(usize, usize, u32)> = (0..width)
+        .map(|x| {
+            let u = (x as f32 / width.max(1) as f32) * (CANOPY_W - 1) as f32;
+            let x0 = u.floor() as usize;
+            let x1 = (x0 + 1).min(CANOPY_W - 1);
+            let wx = ((u - x0 as f32) * 256.0).round() as u32;
+            (x0, x1, wx)
+        })
+        .collect();
+
+    let row_bytes = width * 4;
+    pixels[..row_bytes * height]
+        .par_chunks_exact_mut(row_bytes)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let bayer = &BAYER_8X8_Q8[y & 7];
+            let yp = y_proj[y];
+            let v = (y as f32 / height.max(1) as f32) * (CANOPY_H - 1) as f32;
+            let y0 = v.floor() as usize;
+            let y1 = (y0 + 1).min(CANOPY_H - 1);
+            let wy = ((v - y0 as f32) * 256.0).round() as u32;
+            let inv_wy = 256 - wy;
+
+            let r0 = &field[y0 * CANOPY_W..(y0 + 1) * CANOPY_W];
+            let r1 = &field[y1 * CANOPY_W..(y1 + 1) * CANOPY_W];
+            let mut vrow = [0u32; CANOPY_W];
+            for i in 0..CANOPY_W {
+                vrow[i] = (r0[i] as u32 * inv_wy + r1[i] as u32 * wy) >> 8;
+            }
+
+            let mut x = 0usize;
+            let mut chunks = row.chunks_exact_mut(32);
+            for block in &mut chunks {
+                for i in 0..8 {
+                    let phase = ((x_proj[x + i] + yp) >> 10) as usize & (LUT_LEN - 1);
+                    let (x0, x1, wx) = x_map[x + i];
+                    let canopy_occ = (vrow[x0] * (256 - wx) + vrow[x1] * wx) >> 8;
+                    let occ = (band_lut[phase] as u32 + ((canopy_occ * 440) >> 10))
+                        .min((LUT_LEN - 1) as u32) as usize;
+                    shade_pixel(
+                        &mut block[i * 4..i * 4 + 3],
+                        occ,
+                        bayer[i],
+                        luts,
+                        s2l,
+                        l2s_q8,
+                    );
+                }
+                x += 8;
+            }
+            for (i, px) in chunks.into_remainder().chunks_exact_mut(4).enumerate() {
+                let phase = ((x_proj[x + i] + yp) >> 10) as usize & (LUT_LEN - 1);
+                let (x0, x1, wx) = x_map[x + i];
+                let canopy_occ = (vrow[x0] * (256 - wx) + vrow[x1] * wx) >> 8;
+                let occ = (band_lut[phase] as u32 + ((canopy_occ * 440) >> 10))
+                    .min((LUT_LEN - 1) as u32) as usize;
+                shade_pixel(&mut px[..3], occ, bayer[(x + i) & 7], luts, s2l, l2s_q8);
+            }
+        });
+}
+
 #[inline(always)]
 fn shade_pixel(
     rgb: &mut [u8],
@@ -497,6 +595,7 @@ mod tests {
             ShadowProfile::WindowBlinds,
             ShadowProfile::BotanicalCanopy,
             ShadowProfile::StudioVignette,
+            ShadowProfile::DiagonalDappled,
         ] {
             let mut a = base.clone();
             let mut b = base.clone();

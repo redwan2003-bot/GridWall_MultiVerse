@@ -740,6 +740,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cuttingmat_ffi_checksum_func_list_curated_palettes(
     ): Int
+    external fun uniffi_cuttingmat_ffi_checksum_func_list_swiss_palettes(
+    ): Int
     external fun uniffi_cuttingmat_ffi_checksum_func_render_png_if_changed(
     ): Int
     external fun uniffi_cuttingmat_ffi_checksum_func_render_rgba_if_changed(
@@ -769,6 +771,8 @@ internal object UniffiLib {
     external fun uniffi_cuttingmat_ffi_fn_func_ffi_core_version(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cuttingmat_ffi_fn_func_list_curated_palettes(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_cuttingmat_ffi_fn_func_list_swiss_palettes(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cuttingmat_ffi_fn_func_render_png_if_changed(`display`: RustBuffer.ByValue,`config`: RustBuffer.ByValue,`runtime`: RustBuffer.ByValue,`lastHash`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -905,6 +909,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cuttingmat_ffi_checksum_func_list_curated_palettes() and 0xFFFF) != 15125) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cuttingmat_ffi_checksum_func_list_swiss_palettes() and 0xFFFF) != 13478) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cuttingmat_ffi_checksum_func_render_png_if_changed() and 0xFFFF) != 444) {
@@ -1226,6 +1233,67 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 
 
 /**
+ * Configuration specific to the Swiss Typographic Calendar Engine.
+ */
+data class FfiCalendarConfig (
+    var `style`: FfiCalendarStyle
+    , 
+    var `weekendRule`: FfiWeekendRule
+    , 
+    var `showTodayHighlight`: kotlin.Boolean
+    , 
+    var `showDateStreamOnTablet`: kotlin.Boolean
+    , 
+    var `progressMode`: FfiYearProgressMode
+    , 
+    var `tzOffsetMinutes`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiCalendarConfig: FfiConverterRustBuffer<FfiCalendarConfig> {
+    override fun read(buf: ByteBuffer): FfiCalendarConfig {
+        return FfiCalendarConfig(
+            FfiConverterTypeFfiCalendarStyle.read(buf),
+            FfiConverterTypeFfiWeekendRule.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeFfiYearProgressMode.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiCalendarConfig) = (
+            FfiConverterTypeFfiCalendarStyle.allocationSize(value.`style`) +
+            FfiConverterTypeFfiWeekendRule.allocationSize(value.`weekendRule`) +
+            FfiConverterBoolean.allocationSize(value.`showTodayHighlight`) +
+            FfiConverterBoolean.allocationSize(value.`showDateStreamOnTablet`) +
+            FfiConverterTypeFfiYearProgressMode.allocationSize(value.`progressMode`) +
+            FfiConverterInt.allocationSize(value.`tzOffsetMinutes`)
+    )
+
+    override fun write(value: FfiCalendarConfig, buf: ByteBuffer) {
+            FfiConverterTypeFfiCalendarStyle.write(value.`style`, buf)
+            FfiConverterTypeFfiWeekendRule.write(value.`weekendRule`, buf)
+            FfiConverterBoolean.write(value.`showTodayHighlight`, buf)
+            FfiConverterBoolean.write(value.`showDateStreamOnTablet`, buf)
+            FfiConverterTypeFfiYearProgressMode.write(value.`progressMode`, buf)
+            FfiConverterInt.write(value.`tzOffsetMinutes`, buf)
+    }
+}
+
+
+
+/**
  * Target display properties supplied by Android or iOS shells.
  */
 data class FfiDisplayGeometry (
@@ -1489,6 +1557,12 @@ data class FfiMatConfig (
     var `creditCardWidthPx`: kotlin.Double?
     , 
     var `debugOverlay`: kotlin.Boolean
+    , 
+    var `dpiAwareChrome`: kotlin.Boolean
+    , 
+    var `appMode`: FfiAppMode
+    , 
+    var `calendar`: FfiCalendarConfig
     
 ){
     
@@ -1530,6 +1604,9 @@ public object FfiConverterTypeFfiMatConfig: FfiConverterRustBuffer<FfiMatConfig>
             FfiConverterTypeFfiSolarSyncConfig.read(buf),
             FfiConverterOptionalDouble.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeFfiAppMode.read(buf),
+            FfiConverterTypeFfiCalendarConfig.read(buf),
         )
     }
 
@@ -1558,7 +1635,10 @@ public object FfiConverterTypeFfiMatConfig: FfiConverterRustBuffer<FfiMatConfig>
             FfiConverterTypeFfiOledShiftConfig.allocationSize(value.`oledShift`) +
             FfiConverterTypeFfiSolarSyncConfig.allocationSize(value.`solarSync`) +
             FfiConverterOptionalDouble.allocationSize(value.`creditCardWidthPx`) +
-            FfiConverterBoolean.allocationSize(value.`debugOverlay`)
+            FfiConverterBoolean.allocationSize(value.`debugOverlay`) +
+            FfiConverterBoolean.allocationSize(value.`dpiAwareChrome`) +
+            FfiConverterTypeFfiAppMode.allocationSize(value.`appMode`) +
+            FfiConverterTypeFfiCalendarConfig.allocationSize(value.`calendar`)
     )
 
     override fun write(value: FfiMatConfig, buf: ByteBuffer) {
@@ -1587,6 +1667,9 @@ public object FfiConverterTypeFfiMatConfig: FfiConverterRustBuffer<FfiMatConfig>
             FfiConverterTypeFfiSolarSyncConfig.write(value.`solarSync`, buf)
             FfiConverterOptionalDouble.write(value.`creditCardWidthPx`, buf)
             FfiConverterBoolean.write(value.`debugOverlay`, buf)
+            FfiConverterBoolean.write(value.`dpiAwareChrome`, buf)
+            FfiConverterTypeFfiAppMode.write(value.`appMode`, buf)
+            FfiConverterTypeFfiCalendarConfig.write(value.`calendar`, buf)
     }
 }
 
@@ -2007,6 +2090,84 @@ public object FfiConverterTypeFfiAlignmentMode: FfiConverterRustBuffer<FfiAlignm
 
 
 /**
+ * Top-level rendering mode for GridMat.
+ */
+
+enum class FfiAppMode {
+    
+    CUTTING_MAT,
+    SWISS_CALENDAR,
+    HYBRID;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiAppMode: FfiConverterRustBuffer<FfiAppMode> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiAppMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiAppMode) = 4UL
+
+    override fun write(value: FfiAppMode, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Swiss Typographic Calendar layout variant.
+ */
+
+enum class FfiCalendarStyle {
+    
+    AUTO,
+    STYLE1_GEOMETRIC_CROP,
+    STYLE2_EDITORIAL_RULED,
+    PORTRAIT_MOBILE,
+    FOLDABLE_TABLET;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiCalendarStyle: FfiConverterRustBuffer<FfiCalendarStyle> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiCalendarStyle.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiCalendarStyle) = 4UL
+
+    override fun write(value: FfiCalendarStyle, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Classification of how physical scale (`px_per_mm`) was resolved.
  */
 
@@ -2351,7 +2512,8 @@ enum class FfiShadowProfile {
     
     WINDOW_BLINDS,
     BOTANICAL_CANOPY,
-    STUDIO_VIGNETTE;
+    STUDIO_VIGNETTE,
+    DIAGONAL_DAPPLED;
 
     
 
@@ -2448,6 +2610,80 @@ public object FfiConverterTypeFfiVisualMode: FfiConverterRustBuffer<FfiVisualMod
     override fun allocationSize(value: FfiVisualMode) = 4UL
 
     override fun write(value: FfiVisualMode, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Configurable weekend pair used for editorial weekend counts.
+ */
+
+enum class FfiWeekendRule {
+    
+    SAT_SUN,
+    FRI_SAT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiWeekendRule: FfiConverterRustBuffer<FfiWeekendRule> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiWeekendRule.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiWeekendRule) = 4UL
+
+    override fun write(value: FfiWeekendRule, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Year-completion progress display mode.
+ */
+
+enum class FfiYearProgressMode {
+    
+    MONTHLY_RANGE,
+    LIVE_EXACT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiYearProgressMode: FfiConverterRustBuffer<FfiYearProgressMode> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiYearProgressMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiYearProgressMode) = 4UL
+
+    override fun write(value: FfiYearProgressMode, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -2684,6 +2920,19 @@ public object FfiConverterSequenceTypeFfiPaperGuide: FfiConverterRustBuffer<List
             return FfiConverterSequenceTypeFfiPaletteInfo.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cuttingmat_ffi_fn_func_list_curated_palettes(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Lists metadata for the 4 built-in Swiss Typographic Calendar colorways.
+         */ fun `listSwissPalettes`(): List<FfiPaletteInfo> {
+            return FfiConverterSequenceTypeFfiPaletteInfo.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cuttingmat_ffi_fn_func_list_swiss_palettes(
     
         _status)
 }

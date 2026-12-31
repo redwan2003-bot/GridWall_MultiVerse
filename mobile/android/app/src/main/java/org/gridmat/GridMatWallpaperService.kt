@@ -1,5 +1,9 @@
 package org.gridmat
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -17,6 +21,9 @@ import android.view.SurfaceHolder
 import android.view.WindowInsets
 import android.view.WindowManager
 import uniffi.cuttingmat_ffi.FfiAlignmentMode
+import uniffi.cuttingmat_ffi.FfiAppMode
+import uniffi.cuttingmat_ffi.FfiCalendarConfig
+import uniffi.cuttingmat_ffi.FfiCalendarStyle
 import uniffi.cuttingmat_ffi.FfiDisplayGeometry
 import uniffi.cuttingmat_ffi.FfiException
 import uniffi.cuttingmat_ffi.FfiGridVariant
@@ -24,20 +31,102 @@ import uniffi.cuttingmat_ffi.FfiMatConfig
 import uniffi.cuttingmat_ffi.FfiMeasurementSystem
 import uniffi.cuttingmat_ffi.FfiOledShiftConfig
 import uniffi.cuttingmat_ffi.FfiRenderStatus
+import uniffi.cuttingmat_ffi.FfiRulerPlacement
 import uniffi.cuttingmat_ffi.FfiRuntimeState
 import uniffi.cuttingmat_ffi.FfiSafeInsets
 import uniffi.cuttingmat_ffi.FfiShadowProfile
 import uniffi.cuttingmat_ffi.FfiThemeMode
 import uniffi.cuttingmat_ffi.FfiVisualMode
+import uniffi.cuttingmat_ffi.FfiWeekendRule
+import uniffi.cuttingmat_ffi.FfiYearProgressMode
 import uniffi.cuttingmat_ffi.defaultMatConfig
 import uniffi.cuttingmat_ffi.renderRgbaIfChanged
 import java.nio.ByteBuffer
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.max
+import kotlin.math.roundToInt
+
+internal object GridMatDisplayQueries {
+    fun queryDisplayGeometry(
+        context: Context,
+        surfaceWidthOverride: Int = 0,
+        surfaceHeightOverride: Int = 0,
+    ): FfiDisplayGeometry? {
+        val windowManager = context.getSystemService(WindowManager::class.java) ?: return null
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay?.getRealMetrics(metrics)
+
+        val boundsWidth: Int
+        val boundsHeight: Int
+        val safeInsets: FfiSafeInsets
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val windowMetrics = windowManager.currentWindowMetrics
+            val rect = windowMetrics.bounds
+            boundsWidth = rect.width()
+            boundsHeight = rect.height()
+            val insets = windowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            safeInsets = FfiSafeInsets(
+                top = insets.top.coerceAtLeast(0).toUInt(),
+                right = insets.right.coerceAtLeast(0).toUInt(),
+                bottom = insets.bottom.coerceAtLeast(0).toUInt(),
+                left = insets.left.coerceAtLeast(0).toUInt(),
+            )
+        } else {
+            boundsWidth = metrics.widthPixels
+            boundsHeight = metrics.heightPixels
+            safeInsets = FfiSafeInsets(top = 0u, right = 0u, bottom = 0u, left = 0u)
+        }
+
+        val width = max(if (surfaceWidthOverride > 0) surfaceWidthOverride else boundsWidth, 0)
+        val height = max(if (surfaceHeightOverride > 0) surfaceHeightOverride else boundsHeight, 0)
+        if (width <= 0 || height <= 0) return null
+
+        val xdpi = metrics.xdpi.toDouble()
+        val ydpi = metrics.ydpi.toDouble()
+        val edidWidthMm = if (xdpi.isFinite() && xdpi in 40.0..800.0) {
+            (width / xdpi) * 25.4
+        } else {
+            null
+        }
+        val edidHeightMm = if (ydpi.isFinite() && ydpi in 40.0..800.0) {
+            (height / ydpi) * 25.4
+        } else {
+            null
+        }
+
+        @Suppress("DEPRECATION")
+        val displayId = windowManager.defaultDisplay?.displayId ?: 0
+        val densityScale = metrics.density.coerceIn(0.25f, 8.0f)
+
+        return FfiDisplayGeometry(
+            monitorId = "android-display-$displayId",
+            widthPx = width.toUInt(),
+            heightPx = height.toUInt(),
+            scaleFactor = densityScale,
+            edidWidthMm = edidWidthMm,
+            edidHeightMm = edidHeightMm,
+            safeInsets = safeInsets,
+            dpiOverride = null,
+            isOled = true,
+        )
+    }
+}
 
 internal object GridMatConfigMapper {
-    fun toFfiConfig(prefs: GridMatPrefs): FfiMatConfig {
+    fun resolveAutoCellPx(density: Float): Int {
+        val safeDensity = if (density.isFinite()) density.coerceIn(0.5f, 8.0f) else 2.625f
+        return (48f * safeDensity).roundToInt().coerceIn(64, 256)
+    }
+
+    fun toFfiConfig(prefs: GridMatPrefs, density: Float): FfiMatConfig {
         val base = defaultMatConfig()
+        val safeDensity = if (density.isFinite()) density.coerceIn(0.5f, 8.0f) else 2.625f
         val visualMode = when (prefs.visualModeName) {
             "FULL_SHADOW" -> FfiVisualMode.FULL_SHADOW
             else -> FfiVisualMode.FLAT
@@ -45,12 +134,36 @@ internal object GridMatConfigMapper {
         val shadowProfile = when (prefs.shadowProfileName) {
             "BOTANICAL_CANOPY" -> FfiShadowProfile.BOTANICAL_CANOPY
             "STUDIO_VIGNETTE" -> FfiShadowProfile.STUDIO_VIGNETTE
+            "DIAGONAL_DAPPLED" -> FfiShadowProfile.DIAGONAL_DAPPLED
             else -> FfiShadowProfile.WINDOW_BLINDS
         }
-        val themeMode = when (prefs.themeModeName) {
-            "LIGHT" -> FfiThemeMode.LIGHT
-            "DARK" -> FfiThemeMode.DARK
-            else -> FfiThemeMode.AUTO_OS
+        val appMode = when (prefs.appModeName) {
+            "SWISS_CALENDAR" -> FfiAppMode.SWISS_CALENDAR
+            "HYBRID" -> FfiAppMode.HYBRID
+            else -> FfiAppMode.CUTTING_MAT
+        }
+        val calendarStyle = when (prefs.calendarStyleName) {
+            "STYLE_1" -> FfiCalendarStyle.STYLE1_GEOMETRIC_CROP
+            "STYLE_2" -> FfiCalendarStyle.STYLE2_EDITORIAL_RULED
+            "PORTRAIT" -> FfiCalendarStyle.PORTRAIT_MOBILE
+            "FOLDABLE" -> FfiCalendarStyle.FOLDABLE_TABLET
+            else -> FfiCalendarStyle.AUTO
+        }
+        val weekendRule = when (prefs.weekendRuleName) {
+            "FRI_SAT" -> FfiWeekendRule.FRI_SAT
+            else -> FfiWeekendRule.SAT_SUN
+        }
+        val progressMode = when (prefs.progressModeName) {
+            "LIVE_EXACT" -> FfiYearProgressMode.LIVE_EXACT
+            else -> FfiYearProgressMode.MONTHLY_RANGE
+        }
+        val tzOffsetMinutes = (TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000)
+            .coerceIn(-720, 840)
+        val themeMode = if (prefs.themeModeName == GridMatPrefs.THEME_MODE_AUTO_OS) {
+            FfiThemeMode.AUTO_OS
+        } else {
+            // In Manual mode, core's ThemeMode.Dark always resolves strictly from `paletteId`.
+            FfiThemeMode.DARK
         }
         val alignmentMode = when (prefs.alignmentModeName) {
             "PHYSICAL_ONE_TO_ONE" -> FfiAlignmentMode.PHYSICAL_ONE_TO_ONE
@@ -65,6 +178,17 @@ internal object GridMatConfigMapper {
             "IMPERIAL" -> FfiMeasurementSystem.IMPERIAL
             else -> FfiMeasurementSystem.METRIC
         }
+        val rulerPlacement = when (prefs.rulerPlacementName) {
+            "TOP_LEFT" -> FfiRulerPlacement.TOP_LEFT
+            "NONE" -> FfiRulerPlacement.NONE
+            else -> FfiRulerPlacement.ALL_FOUR
+        }
+        val resolvedCellPx = if (prefs.targetCellPx > 0) {
+            prefs.targetCellPx.coerceIn(8, 512)
+        } else {
+            resolveAutoCellPx(safeDensity)
+        }
+        val userPaddingPx = (14f * safeDensity).roundToInt().coerceIn(24, 72).toUInt()
         val stamp = prefs.cornerStamp.trim().takeIf { it.isNotEmpty() }
         val cardWidth = prefs.creditCardWidthPx.takeIf { it.isFinite() && it > 0.0 }
 
@@ -75,12 +199,16 @@ internal object GridMatConfigMapper {
             grainOpacity = prefs.grainOpacity.coerceIn(0f, 0.04f),
             paletteId = prefs.paletteId,
             lightPaletteId = prefs.lightPaletteId,
-            darkPaletteId = prefs.darkPaletteId,
+            darkPaletteId = if (themeMode == FfiThemeMode.AUTO_OS) prefs.darkPaletteId else prefs.paletteId,
             themeMode = themeMode,
             alignmentMode = alignmentMode,
-            targetCellPx = prefs.targetCellPx.coerceIn(8, 512).toUInt(),
+            targetCellPx = resolvedCellPx.toUInt(),
             gridVariant = gridVariant,
             measurementSystem = measurementSystem,
+            rulerPlacement = rulerPlacement,
+            showAngleGuides = prefs.showAngleGuides,
+            showCenterCrosshair = prefs.showCenterCrosshair,
+            userPaddingPx = userPaddingPx,
             cornerStamp = stamp,
             oledShift = FfiOledShiftConfig(
                 enabled = prefs.oledShiftEnabled,
@@ -88,6 +216,16 @@ internal object GridMatConfigMapper {
                 intervalSecs = 1800uL,
             ),
             creditCardWidthPx = cardWidth,
+            dpiAwareChrome = true,
+            appMode = appMode,
+            calendar = FfiCalendarConfig(
+                style = calendarStyle,
+                weekendRule = weekendRule,
+                showTodayHighlight = prefs.todayHighlight,
+                showDateStreamOnTablet = false,
+                progressMode = progressMode,
+                tzOffsetMinutes = tzOffsetMinutes,
+            ),
         )
     }
 }
@@ -116,16 +254,35 @@ class GridMatWallpaperService : WallpaperService() {
     inner class GridMatEngine : Engine() {
         private lateinit var prefsStore: PreferencesStore
         private lateinit var displayManager: DisplayManager
-        private lateinit var windowManager: WindowManager
         private lateinit var powerManager: PowerManager
 
         private var reusableBitmap: Bitmap? = null
         private var lastHash: ByteArray? = null
+        private var lastRenderedDateKey: Int = 0
         private var surfaceWidth: Int = 0
         private var surfaceHeight: Int = 0
         private var isVisibleState: Boolean = false
         private var isDirty: Boolean = true
         private val blitPaint = Paint()
+
+        private val dateChangeReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val action = intent?.action ?: return
+                if (action == Intent.ACTION_DATE_CHANGED
+                    || action == Intent.ACTION_TIME_CHANGED
+                    || action == Intent.ACTION_TIMEZONE_CHANGED
+                ) {
+                    markDirtyAndRedrawIfVisible("temporal_$action")
+                }
+            }
+        }
+
+        private fun currentLocalDateKey(): Int {
+            val cal = Calendar.getInstance()
+            return cal.get(Calendar.YEAR) * 10_000 +
+                (cal.get(Calendar.MONTH) + 1) * 100 +
+                cal.get(Calendar.DAY_OF_MONTH)
+        }
 
         private val displayListener = object : DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) {
@@ -141,7 +298,11 @@ class GridMatWallpaperService : WallpaperService() {
             }
         }
 
-        private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            // Ignore our own hash persistence to avoid a redundant second redraw pass.
+            if (key == PreferencesStore.KEY_LAST_HASH_HEX) {
+                return@OnSharedPreferenceChangeListener
+            }
             markDirtyAndRedrawIfVisible("prefs_updated")
         }
 
@@ -149,11 +310,20 @@ class GridMatWallpaperService : WallpaperService() {
             super.onCreate(surfaceHolder)
             prefsStore = PreferencesStore(applicationContext)
             displayManager = getSystemService(DisplayManager::class.java)
-            windowManager = getSystemService(WindowManager::class.java)
             powerManager = getSystemService(PowerManager::class.java)
 
             displayManager.registerDisplayListener(displayListener, null)
             prefsStore.registerListener(prefListener)
+            val dateFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_DATE_CHANGED)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(dateChangeReceiver, dateFilter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(dateChangeReceiver, dateFilter)
+            }
             activeEngines.add(this)
             isDirty = true
             Log.i(TAG, "engine_created")
@@ -163,6 +333,11 @@ class GridMatWallpaperService : WallpaperService() {
             activeEngines.remove(this)
             displayManager.unregisterDisplayListener(displayListener)
             prefsStore.unregisterListener(prefListener)
+            try {
+                unregisterReceiver(dateChangeReceiver)
+            } catch (_: IllegalArgumentException) {
+                // Already unregistered during teardown.
+            }
             reusableBitmap?.recycle()
             reusableBitmap = null
             super.onDestroy()
@@ -189,8 +364,14 @@ class GridMatWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             isVisibleState = visible
-            if (visible && isDirty) {
-                renderIfNeeded("visibility_dirty")
+            if (visible) {
+                // Guarantee 0% wake locks and instant accuracy on unlock across midnight/travel.
+                if (currentLocalDateKey() != lastRenderedDateKey) {
+                    isDirty = true
+                }
+                if (isDirty) {
+                    renderIfNeeded("visibility_dirty")
+                }
             }
         }
 
@@ -217,9 +398,13 @@ class GridMatWallpaperService : WallpaperService() {
 
         private fun renderIfNeeded(reason: String) {
             val holder = surfaceHolder ?: return
-            val metrics = queryDisplayGeometry() ?: return
+            val metrics = GridMatDisplayQueries.queryDisplayGeometry(
+                context = applicationContext,
+                surfaceWidthOverride = surfaceWidth,
+                surfaceHeightOverride = surfaceHeight,
+            ) ?: return
             val prefs = prefsStore.load()
-            val config = GridMatConfigMapper.toFfiConfig(prefs)
+            val config = GridMatConfigMapper.toFfiConfig(prefs, metrics.scaleFactor)
             val runtime = queryRuntimeState()
 
             val result = try {
@@ -255,6 +440,7 @@ class GridMatWallpaperService : WallpaperService() {
             bitmap.copyPixelsFromBuffer(buffer)
 
             lastHash = result.stateHash.copyOf()
+            lastRenderedDateKey = currentLocalDateKey()
             prefsStore.saveLastHash(lastHash)
             isDirty = false
 
@@ -294,69 +480,6 @@ class GridMatWallpaperService : WallpaperService() {
             } finally {
                 holder.unlockCanvasAndPost(canvas)
             }
-        }
-
-        private fun queryDisplayGeometry(): FfiDisplayGeometry? {
-            val metrics = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay?.getRealMetrics(metrics)
-
-            val boundsWidth: Int
-            val boundsHeight: Int
-            val safeInsets: FfiSafeInsets
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val windowMetrics = windowManager.currentWindowMetrics
-                val rect = windowMetrics.bounds
-                boundsWidth = rect.width()
-                boundsHeight = rect.height()
-                val insets = windowMetrics.windowInsets.getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-                )
-                safeInsets = FfiSafeInsets(
-                    top = insets.top.coerceAtLeast(0).toUInt(),
-                    right = insets.right.coerceAtLeast(0).toUInt(),
-                    bottom = insets.bottom.coerceAtLeast(0).toUInt(),
-                    left = insets.left.coerceAtLeast(0).toUInt(),
-                )
-            } else {
-                boundsWidth = metrics.widthPixels
-                boundsHeight = metrics.heightPixels
-                safeInsets = FfiSafeInsets(top = 0u, right = 0u, bottom = 0u, left = 0u)
-            }
-
-            val width = max(if (surfaceWidth > 0) surfaceWidth else boundsWidth, 0)
-            val height = max(if (surfaceHeight > 0) surfaceHeight else boundsHeight, 0)
-            if (width <= 0 || height <= 0) return null
-
-            val xdpi = metrics.xdpi.toDouble()
-            val ydpi = metrics.ydpi.toDouble()
-            val edidWidthMm = if (xdpi.isFinite() && xdpi in 40.0..800.0) {
-                (width / xdpi) * 25.4
-            } else {
-                null
-            }
-            val edidHeightMm = if (ydpi.isFinite() && ydpi in 40.0..800.0) {
-                (height / ydpi) * 25.4
-            } else {
-                null
-            }
-
-            @Suppress("DEPRECATION")
-            val displayId = windowManager.defaultDisplay?.displayId ?: 0
-            val densityScale = metrics.density.coerceIn(0.25f, 8.0f)
-
-            return FfiDisplayGeometry(
-                monitorId = "android-display-$displayId",
-                widthPx = width.toUInt(),
-                heightPx = height.toUInt(),
-                scaleFactor = densityScale,
-                edidWidthMm = edidWidthMm,
-                edidHeightMm = edidHeightMm,
-                safeInsets = safeInsets,
-                dpiOverride = null,
-                isOled = true,
-            )
         }
 
         private fun queryRuntimeState(): FfiRuntimeState {

@@ -9,6 +9,10 @@ enum CuttingMatPaletteOption: String, AppEnum {
     case warmStudioCream = "warm_studio_cream"
     case draftingSlateBlue = "drafting_slate_blue"
     case terracottaClay = "terracotta_clay"
+    case swissVermilion = "swiss_vermilion"
+    case swissForestGreen = "swiss_forest_green"
+    case swissObsidianAccent = "swiss_obsidian_accent"
+    case swissOledBlack = "swiss_oled_black"
 
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Cutting Mat Palette")
 
@@ -18,6 +22,10 @@ enum CuttingMatPaletteOption: String, AppEnum {
         .warmStudioCream: "Warm Studio Cream",
         .draftingSlateBlue: "Drafting Slate Blue",
         .terracottaClay: "Terracotta Clay",
+        .swissVermilion: "Swiss Vermilion",
+        .swissForestGreen: "Swiss Forest Green",
+        .swissObsidianAccent: "Obsidian + Vermilion",
+        .swissOledBlack: "Pure OLED Black",
     ]
 }
 
@@ -27,6 +35,7 @@ enum CuttingMatShadowOption: String, AppEnum {
     case windowBlinds
     case botanicalCanopy
     case studioVignette
+    case diagonalDappled
 
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Lighting Mode")
 
@@ -35,6 +44,7 @@ enum CuttingMatShadowOption: String, AppEnum {
         .windowBlinds: "Window Blinds",
         .botanicalCanopy: "Botanical Canopy",
         .studioVignette: "Studio Vignette",
+        .diagonalDappled: "Diagonal Dappled",
     ]
 }
 
@@ -90,8 +100,10 @@ struct RenderCuttingMatIntent: AppIntent {
 
         var config = defaultMatConfig()
         config.paletteId = palette.rawValue
+        config.lightPaletteId = palette.rawValue
         config.darkPaletteId = palette.rawValue
-        config.themeMode = darkMode ? .dark : .light
+        config.themeMode = .dark
+        config.dpiAwareChrome = true
         config.alignmentMode = physicalOneToOne ? .physicalOneToOne : .pixelPerfectSymmetric
         config.oledShift = FfiOledShiftConfig(
             enabled: enableOledShift && metrics.isOled,
@@ -111,6 +123,9 @@ struct RenderCuttingMatIntent: AppIntent {
         case .studioVignette:
             config.visualMode = .fullShadow
             config.shadowProfile = .studioVignette
+        case .diagonalDappled:
+            config.visualMode = .fullShadow
+            config.shadowProfile = .diagonalDappled
         }
 
         let runtime = FfiRuntimeState(
@@ -148,6 +163,15 @@ struct GridMatShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Render Cutting Mat",
             systemImageName: "grid"
+        )
+        AppShortcut(
+            intent: RenderCurrentWallpaperIntent(),
+            phrases: [
+                "Render calendar wallpaper with \(.applicationName)",
+                "Refresh \(.applicationName) calendar"
+            ],
+            shortTitle: "Render Swiss Calendar",
+            systemImageName: "calendar"
         )
     }
 }

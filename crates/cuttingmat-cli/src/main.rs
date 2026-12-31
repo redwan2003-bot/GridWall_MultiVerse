@@ -14,10 +14,12 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use cuttingmat_core::{
-    compute_layout, curated_palette_metadata, encode_bmp, encode_png, evaluate_edid, render,
-    render_if_changed, state_hash_hex, AlignmentMode, CustomPalette, DisplayGeometry, EdidStatus,
-    GridVariant, MatConfig, MeasurementSystem, PaletteId, PaperGuide, RenderDecision,
-    RulerPlacement, RuntimeState, SafeInsets, ShadowProfile, VisualMode, MAX_CONFIG_BYTES,
+    compute_layout, compute_month_summary, curated_palette_metadata, encode_bmp, encode_png,
+    evaluate_edid, next_local_midnight_utc_secs, render, render_if_changed, resolve_effective_date,
+    state_hash_hex, swiss_palette_metadata, AlignmentMode, AppMode, CalendarStyle, CustomPalette,
+    DisplayGeometry, EdidStatus, GridVariant, LocalDate, MatConfig, MeasurementSystem, PaletteId,
+    PaperGuide, RenderDecision, RulerPlacement, RuntimeState, SafeInsets, ShadowProfile,
+    VisualMode, WeekendRule, YearProgressMode, MAX_CONFIG_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -50,6 +52,44 @@ enum Commands {
     Bench(BenchArgs),
     /// List curated built-in matte craft palettes.
     Palettes(PalettesArgs),
+    /// Dump perpetual calendar month metadata as JSON for automated verification.
+    CalendarDump(CalendarDumpArgs),
+}
+
+#[derive(Debug, Args)]
+struct CalendarDumpArgs {
+    #[arg(long, default_value_t = 2020)]
+    from_year: i32,
+    #[arg(long, default_value_t = 2040)]
+    to_year: i32,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum AppModeArg {
+    CuttingMat,
+    SwissCalendar,
+    Hybrid,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CalendarStyleArg {
+    Auto,
+    Style1,
+    Style2,
+    Portrait,
+    Foldable,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum WeekendRuleArg {
+    SatSun,
+    FriSat,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ProgressModeArg {
+    Range,
+    Exact,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -63,6 +103,7 @@ enum ShadowProfileArg {
     Blinds,
     Canopy,
     Vignette,
+    DiagonalDappled,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -72,6 +113,10 @@ enum PaletteArg {
     Cream,
     Slate,
     Terracotta,
+    SwissVermilion,
+    SwissForest,
+    SwissObsidian,
+    SwissOled,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -188,6 +233,20 @@ struct RenderArgs {
     solar_sync: Option<bool>,
     #[arg(long, default_missing_value = "true", num_args = 0..=1)]
     debug_overlay: Option<bool>,
+    #[arg(long, value_enum)]
+    app_mode: Option<AppModeArg>,
+    #[arg(long, value_enum)]
+    calendar_style: Option<CalendarStyleArg>,
+    #[arg(long, value_enum)]
+    weekend_rule: Option<WeekendRuleArg>,
+    #[arg(long, default_missing_value = "true", num_args = 0..=1)]
+    today_highlight: Option<bool>,
+    #[arg(long, value_enum)]
+    progress_mode: Option<ProgressModeArg>,
+    #[arg(long, allow_hyphen_values = true)]
+    tz_offset_minutes: Option<i32>,
+    #[arg(long)]
+    date: Option<String>,
     #[arg(long)]
     config: Option<PathBuf>,
     #[arg(long, value_enum)]
@@ -398,6 +457,7 @@ fn main() -> ExitCode {
         Commands::Diag(args) => cmd_diag(args),
         Commands::Bench(args) => cmd_bench(args),
         Commands::Palettes(args) => cmd_palettes(args),
+        Commands::CalendarDump(args) => cmd_calendar_dump(args),
     };
     match result {
         Ok(code) => code,
@@ -563,6 +623,7 @@ fn build_config_from_render_args(args: &RenderArgs) -> Result<MatConfig, String>
             ShadowProfileArg::Blinds => ShadowProfile::WindowBlinds,
             ShadowProfileArg::Canopy => ShadowProfile::BotanicalCanopy,
             ShadowProfileArg::Vignette => ShadowProfile::StudioVignette,
+            ShadowProfileArg::DiagonalDappled => ShadowProfile::DiagonalDappled,
         };
     }
     if let Some(op) = args.shadow_opacity {
@@ -578,6 +639,10 @@ fn build_config_from_render_args(args: &RenderArgs) -> Result<MatConfig, String>
             PaletteArg::Cream => PaletteId::WarmStudioCream,
             PaletteArg::Slate => PaletteId::DraftingSlateBlue,
             PaletteArg::Terracotta => PaletteId::TerracottaClay,
+            PaletteArg::SwissVermilion => PaletteId::SwissVermilion,
+            PaletteArg::SwissForest => PaletteId::SwissForestGreen,
+            PaletteArg::SwissObsidian => PaletteId::SwissObsidianAccent,
+            PaletteArg::SwissOled => PaletteId::SwissOledBlack,
         };
     }
 
@@ -674,12 +739,108 @@ fn build_config_from_render_args(args: &RenderArgs) -> Result<MatConfig, String>
     if let Some(debug) = args.debug_overlay {
         cfg.debug_overlay = debug;
     }
+    if let Some(app_mode) = args.app_mode {
+        cfg.app_mode = match app_mode {
+            AppModeArg::CuttingMat => AppMode::CuttingMat,
+            AppModeArg::SwissCalendar => AppMode::SwissCalendar,
+            AppModeArg::Hybrid => AppMode::Hybrid,
+        };
+    }
+    if let Some(style) = args.calendar_style {
+        cfg.calendar.style = match style {
+            CalendarStyleArg::Auto => CalendarStyle::Auto,
+            CalendarStyleArg::Style1 => CalendarStyle::Style1GeometricCrop,
+            CalendarStyleArg::Style2 => CalendarStyle::Style2EditorialRuled,
+            CalendarStyleArg::Portrait => CalendarStyle::PortraitMobile,
+            CalendarStyleArg::Foldable => CalendarStyle::FoldableTablet,
+        };
+    }
+    if let Some(rule) = args.weekend_rule {
+        cfg.calendar.weekend_rule = match rule {
+            WeekendRuleArg::SatSun => WeekendRule::SatSun,
+            WeekendRuleArg::FriSat => WeekendRule::FriSat,
+        };
+    }
+    if let Some(today) = args.today_highlight {
+        cfg.calendar.show_today_highlight = today;
+    }
+    if let Some(pm) = args.progress_mode {
+        cfg.calendar.progress_mode = match pm {
+            ProgressModeArg::Range => YearProgressMode::MonthlyRange,
+            ProgressModeArg::Exact => YearProgressMode::LiveExact,
+        };
+    }
+    if let Some(tz) = args.tz_offset_minutes {
+        cfg.calendar.tz_offset_minutes = tz;
+        cfg.calendar.auto_tz = false;
+    }
+    if let Some(raw_date) = &args.date {
+        let mut parts = raw_date.split('-');
+        let y = parts
+            .next()
+            .and_then(|s| s.parse::<i32>().ok())
+            .ok_or_else(|| format!("invalid --date '{raw_date}' (expected YYYY-MM-DD)"))?;
+        let m = parts
+            .next()
+            .and_then(|s| s.parse::<u8>().ok())
+            .ok_or_else(|| format!("invalid --date '{raw_date}' (expected YYYY-MM-DD)"))?;
+        let d = parts
+            .next()
+            .and_then(|s| s.parse::<u8>().ok())
+            .ok_or_else(|| format!("invalid --date '{raw_date}' (expected YYYY-MM-DD)"))?;
+        cfg.calendar.date_override = Some((y, m, d));
+    }
 
     Ok(cfg.clamped())
 }
 
+fn query_cli_local_tz_offset_minutes(_now_secs: u64) -> i32 {
+    #[cfg(unix)]
+    {
+        let Ok(file) = File::open("/etc/localtime") else {
+            return 0;
+        };
+        let mut buf = Vec::new();
+        if file.take(65_536).read_to_end(&mut buf).is_err() {
+            return 0;
+        }
+        cuttingmat_core::parse_tzif_offset_minutes(&buf, _now_secs as i64).unwrap_or(0)
+    }
+    #[cfg(windows)]
+    {
+        let Ok(output) = std::process::Command::new("reg.exe")
+            .args([
+                "query",
+                r"HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation",
+                "/v",
+                "ActiveTimeBias",
+            ])
+            .output()
+        else {
+            return 0;
+        };
+        if !output.status.success() {
+            return 0;
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for tok in stdout.split_whitespace() {
+            if let Some(hex) = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")) {
+                if let Ok(raw) = u32::from_str_radix(hex, 16) {
+                    let bias = raw as i32;
+                    return (-bias).clamp(-720, 840);
+                }
+            }
+        }
+        0
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        0
+    }
+}
+
 fn cmd_render(args: RenderArgs) -> Result<ExitCode, String> {
-    let cfg = build_config_from_render_args(&args)?;
+    let mut cfg = build_config_from_render_args(&args)?;
     let mut display = DisplayGeometry::new(args.monitor_id, args.width, args.height);
     display.scale_factor = args.scale;
     display.edid_width_mm = args.edid_width_mm;
@@ -691,7 +852,17 @@ fn cmd_render(args: RenderArgs) -> Result<ExitCode, String> {
         left: args.safe_left,
     };
 
-    let runtime = RuntimeState::default();
+    let mut runtime = RuntimeState::default();
+    if cfg.app_mode != AppMode::CuttingMat {
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        runtime.timestamp_secs = now_secs;
+        if cfg.calendar.auto_tz {
+            cfg.calendar.tz_offset_minutes = query_cli_local_tz_offset_minutes(now_secs);
+        }
+    }
     let out = render(&display, &cfg, &runtime).map_err(|e| format!("render failed: {e}"))?;
 
     let fmt = infer_image_format(&args.output, args.format);
@@ -758,7 +929,7 @@ fn build_diag_bundle(
     args: &DiagArgs,
     redactor: &Redactor,
 ) -> Result<(Value, Value, Vec<Value>), String> {
-    let (cfg, config_warning) = match &args.config {
+    let (mut cfg, config_warning) = match &args.config {
         Some(path) => match load_config_strict(path) {
             Ok(c) => (c.clamped(), None),
             Err(e) => (
@@ -780,7 +951,19 @@ fn build_diag_bundle(
         left: args.safe_left,
     };
 
-    let runtime = RuntimeState::default();
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if cfg.calendar.auto_tz {
+        cfg.calendar.tz_offset_minutes = query_cli_local_tz_offset_minutes(now_secs);
+    }
+    let runtime = RuntimeState {
+        timestamp_secs: now_secs,
+        ..RuntimeState::default()
+    };
+    let effective_date = resolve_effective_date(&cfg.calendar, &runtime);
+    let next_midnight_utc = next_local_midnight_utc_secs(now_secs, cfg.calendar.tz_offset_minutes);
     let edid_resolved = evaluate_edid(&display, cfg.calibration);
     let layout = compute_layout(&display, &cfg, &runtime)
         .map_err(|e| format!("failed to compute diagnostic layout: {e}"))?;
@@ -834,8 +1017,14 @@ fn build_diag_bundle(
     }
 
     let mut bundle = json!({
-        "schema_version": 1,
+        "schema_version": 2,
         "gridmat_version": env!("CARGO_PKG_VERSION"),
+        "active_mode": format!("{:?}", cfg.app_mode),
+        "local_date": effective_date.to_iso_string(),
+        "timezone_offset": format!("{:+03}:{:02}", cfg.calendar.tz_offset_minutes / 60, (cfg.calendar.tz_offset_minutes % 60).abs()),
+        "next_midnight_timer_utc": next_midnight_utc,
+        "calendar_style": format!("{:?}", cfg.calendar.style),
+        "weekend_rule": cfg.calendar.weekend_rule.slug(),
         "environment": {
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
@@ -1154,6 +1343,22 @@ fn cmd_bench(args: BenchArgs) -> Result<ExitCode, String> {
             iters,
             Some(60.0),
         )?,
+        run_render_bench(
+            "3840x2160_swiss_dappled",
+            3840,
+            2160,
+            "swiss:diagonal_dappled",
+            MatConfig {
+                app_mode: AppMode::SwissCalendar,
+                visual_mode: VisualMode::FullShadow,
+                shadow_profile: ShadowProfile::DiagonalDappled,
+                palette: PaletteId::SwissVermilion,
+                ..MatConfig::default()
+            }
+            .clamped(),
+            iters,
+            Some(60.0),
+        )?,
         run_cache_hit_bench(iters, 0.05)?,
         run_render_bench("7680x2160_flat", 7680, 2160, "flat", flat_cfg, iters, None)?,
     ];
@@ -1211,8 +1416,33 @@ fn cmd_bench(args: BenchArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn cmd_calendar_dump(args: CalendarDumpArgs) -> Result<ExitCode, String> {
+    let from = args.from_year.clamp(1970, 9999);
+    let to = args.to_year.clamp(from, 9999);
+    let mut sat_sun = Vec::new();
+    let mut fri_sat = Vec::new();
+
+    for year in from..=to {
+        for month in 1..=12u8 {
+            let d = LocalDate::clamped(year, month, 1);
+            sat_sun.push(compute_month_summary(d, WeekendRule::SatSun));
+            fri_sat.push(compute_month_summary(d, WeekendRule::FriSat));
+        }
+    }
+
+    let payload = json!({
+        "sat_sun": sat_sun,
+        "fri_sat": fri_sat,
+    });
+    let text = serde_json::to_string(&payload)
+        .map_err(|e| format!("failed to serialize calendar dump: {e}"))?;
+    let _ = writeln!(io::stdout(), "{text}");
+    Ok(ExitCode::SUCCESS)
+}
+
 fn cmd_palettes(args: PalettesArgs) -> Result<ExitCode, String> {
-    let palettes = curated_palette_metadata();
+    let mut palettes = curated_palette_metadata();
+    palettes.extend(swiss_palette_metadata());
     if args.json {
         let items: Vec<Value> = palettes
             .iter()

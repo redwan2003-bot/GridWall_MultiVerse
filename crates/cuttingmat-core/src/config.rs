@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::calendar::math::WeekendRule;
 use crate::edid::CalibrationProfile;
 use crate::palette::{PaletteId, ThemeMode};
 
@@ -66,6 +67,92 @@ pub enum ShadowProfile {
     WindowBlinds,
     BotanicalCanopy,
     StudioVignette,
+    DiagonalDappled,
+}
+
+/// Top-level rendering mode for GridMat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AppMode {
+    #[default]
+    CuttingMat,
+    SwissCalendar,
+    Hybrid,
+}
+
+/// Swiss Typographic Calendar layout variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CalendarStyle {
+    /// Automatically selects layout from aspect ratio (desktop defaults to Style 1).
+    #[default]
+    Auto,
+    Style1GeometricCrop,
+    Style2EditorialRuled,
+    PortraitMobile,
+    FoldableTablet,
+}
+
+/// Year-completion progress format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum YearProgressMode {
+    /// Editorial range parity (`0-8% of the / year complete`).
+    #[default]
+    MonthlyRange,
+    /// Live exact day progress (`21.4% of 2027 complete`).
+    LiveExact,
+}
+
+fn default_auto_tz() -> bool {
+    true
+}
+
+/// Configuration specific to the Swiss Typographic Calendar Engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalendarConfig {
+    pub style: CalendarStyle,
+    pub weekend_rule: WeekendRule,
+    pub show_today_highlight: bool,
+    pub show_date_stream_on_tablet: bool,
+    pub progress_mode: YearProgressMode,
+    pub tz_offset_minutes: i32,
+    #[serde(default = "default_auto_tz")]
+    pub auto_tz: bool,
+    pub date_override: Option<(i32, u8, u8)>,
+}
+
+impl Default for CalendarConfig {
+    fn default() -> Self {
+        Self {
+            style: CalendarStyle::Auto,
+            weekend_rule: WeekendRule::SatSun,
+            show_today_highlight: false,
+            show_date_stream_on_tablet: false,
+            progress_mode: YearProgressMode::MonthlyRange,
+            tz_offset_minutes: 0,
+            auto_tz: true,
+            date_override: None,
+        }
+    }
+}
+
+impl CalendarConfig {
+    /// Returns a validated copy with clamped timezone offset and date override bounds.
+    pub fn clamped(&self) -> Self {
+        let date_override = self.date_override.map(|(y, m, d)| {
+            let clamped = crate::calendar::math::LocalDate::clamped(y, m, d);
+            (clamped.year, clamped.month, clamped.day)
+        });
+        Self {
+            style: self.style,
+            weekend_rule: self.weekend_rule,
+            show_today_highlight: self.show_today_highlight,
+            show_date_stream_on_tablet: self.show_date_stream_on_tablet,
+            progress_mode: self.progress_mode,
+            tz_offset_minutes: self.tz_offset_minutes.clamp(-720, 840),
+            auto_tz: self.auto_tz,
+            date_override,
+        }
+    }
 }
 
 /// Grid alignment strategy.
@@ -192,6 +279,9 @@ pub struct MatConfig {
     pub solar_sync: SolarSyncConfig,
     pub calibration: Option<CalibrationProfile>,
     pub debug_overlay: bool,
+    pub dpi_aware_chrome: bool,
+    pub app_mode: AppMode,
+    pub calendar: CalendarConfig,
 }
 
 impl Default for MatConfig {
@@ -222,6 +312,9 @@ impl Default for MatConfig {
             solar_sync: SolarSyncConfig::default(),
             calibration: None,
             debug_overlay: false,
+            dpi_aware_chrome: false,
+            app_mode: AppMode::CuttingMat,
+            calendar: CalendarConfig::default(),
         }
     }
 }
@@ -303,6 +396,9 @@ impl MatConfig {
             solar_sync,
             calibration,
             debug_overlay: self.debug_overlay,
+            dpi_aware_chrome: self.dpi_aware_chrome,
+            app_mode: self.app_mode,
+            calendar: self.calendar.clamped(),
         }
     }
 
@@ -439,9 +535,17 @@ impl MatConfig {
             PaletteId::WarmStudioCream => "WarmStudioCream",
             PaletteId::DraftingSlateBlue => "DraftingSlateBlue",
             PaletteId::TerracottaClay => "TerracottaClay",
+            PaletteId::SwissVermilion => "SwissVermilion",
+            PaletteId::SwissForestGreen => "SwissForestGreen",
+            PaletteId::SwissObsidianAccent => "SwissObsidianAccent",
+            PaletteId::SwissOledBlack => "SwissOledBlack",
             PaletteId::Custom(_) => "Custom",
         };
         serde_json::json!({
+            "active_mode": format!("{:?}", clamped.app_mode),
+            "calendar_style": format!("{:?}", clamped.calendar.style),
+            "weekend_rule": clamped.calendar.weekend_rule.slug(),
+            "today_highlight": clamped.calendar.show_today_highlight,
             "visual_mode": format!("{:?}", clamped.visual_mode),
             "shadow_profile": format!("{:?}", clamped.shadow_profile),
             "shadow_opacity": clamped.shadow_opacity,

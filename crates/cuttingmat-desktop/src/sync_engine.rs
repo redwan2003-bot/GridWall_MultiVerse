@@ -7,7 +7,8 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cuttingmat_core::{
-    compute_state_hash, encode_bmp, encode_png, render, DisplayGeometry, MatConfig, RuntimeState,
+    compute_state_hash, encode_bmp, encode_png, next_local_midnight_utc_secs, render, AppMode,
+    DisplayGeometry, MatConfig, RuntimeState,
 };
 use rayon::prelude::*;
 use thiserror::Error;
@@ -31,6 +32,8 @@ pub const DEFAULT_RETRY_DELAYS: [Duration; 3] = [
 pub enum DisplayEvent {
     DisplayChanged,
     ThemeChanged,
+    DateChanged,
+    TimeChanged,
     WakeFromSleep,
     SessionUnlocked,
     ConfigReloaded,
@@ -274,6 +277,7 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
 
         report.total_monitors = displays.len();
         let runtime = self.current_runtime_state();
+        let effective_cfg = self.effective_config();
 
         // Remove stale entries for disconnected monitors.
         self.last_applied_hashes
@@ -281,7 +285,7 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
 
         let mut pending: Vec<(DisplayGeometry, [u8; 32])> = Vec::new();
         for display in displays {
-            match compute_state_hash(&display, &self.config, &runtime) {
+            match compute_state_hash(&display, &effective_cfg, &runtime) {
                 Ok(hash) => {
                     if !batch.force_reapply
                         && self.last_applied_hashes.get(&display.monitor_id) == Some(&hash)
@@ -324,7 +328,7 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
             return report;
         }
 
-        let cfg_snapshot = self.config.clone();
+        let cfg_snapshot = effective_cfg;
         let use_bmp = self.engine_cfg.use_bmp;
         let rendered_results: Vec<Result<PreparedRender, Box<(DisplayGeometry, String)>>> =
             if pending.len() >= 2 {
@@ -481,7 +485,8 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
     }
 
     /// Blocks strictly on `rx` with zero busy polling (`0.0%` idle CPU), coalescing bursts
-    /// via [`TrailingDebouncer`], and exits cleanly on [`DisplayEvent::Shutdown`] or disconnect.
+    /// via [`TrailingDebouncer`], sleeping until next local `00:00:01` when Calendar mode is active,
+    /// and exiting cleanly on [`DisplayEvent::Shutdown`] or disconnect.
     pub fn run_event_loop(&mut self, rx: mpsc::Receiver<DisplayEvent>) {
         let mut debouncer = TrailingDebouncer::new(
             self.engine_cfg.debounce_window,
@@ -489,8 +494,26 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
         );
 
         loop {
-            match debouncer.next_deadline() {
-                None => match rx.recv() {
+            let sleep_until_midnight = if debouncer.next_deadline().is_none()
+                && self.config.app_mode != AppMode::CuttingMat
+            {
+                let now_secs = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let effective_cfg = self.effective_config();
+                let target = next_local_midnight_utc_secs(
+                    now_secs,
+                    effective_cfg.calendar.tz_offset_minutes,
+                );
+                let wait_secs = target.saturating_sub(now_secs).max(1);
+                Some(Duration::from_secs(wait_secs))
+            } else {
+                None
+            };
+
+            match (debouncer.next_deadline(), sleep_until_midnight) {
+                (None, None) => match rx.recv() {
                     Ok(event) => {
                         debouncer.push(event, Instant::now());
                         if let Some(batch) = debouncer.poll_flush(Instant::now()) {
@@ -502,7 +525,22 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
                     }
                     Err(_) => break,
                 },
-                Some(deadline) => {
+                (None, Some(wait)) => match rx.recv_timeout(wait) {
+                    Ok(event) => {
+                        debouncer.push(event, Instant::now());
+                        if let Some(batch) = debouncer.poll_flush(Instant::now()) {
+                            if batch.shutdown {
+                                break;
+                            }
+                            let _ = self.reconcile(batch);
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        let _ = self.reconcile_once(DisplayEvent::DateChanged, false);
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
+                (Some(deadline), _) => {
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     match rx.recv_timeout(remaining) {
                         Ok(event) => {
@@ -543,6 +581,14 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
                 }
             }
         }
+    }
+
+    fn effective_config(&self) -> MatConfig {
+        let mut cfg = self.config.clone();
+        if cfg.calendar.auto_tz {
+            cfg.calendar.tz_offset_minutes = crate::platform::query_local_tz_offset_minutes();
+        }
+        cfg
     }
 
     fn current_runtime_state(&self) -> RuntimeState {

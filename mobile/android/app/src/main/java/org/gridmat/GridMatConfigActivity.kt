@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,15 +17,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,10 +37,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import uniffi.cuttingmat_ffi.FfiDisplayGeometry
 import uniffi.cuttingmat_ffi.FfiException
@@ -68,13 +76,18 @@ import uniffi.cuttingmat_ffi.FfiRuntimeState
 import uniffi.cuttingmat_ffi.FfiSafeInsets
 import uniffi.cuttingmat_ffi.computeCreditCardPpi
 import uniffi.cuttingmat_ffi.listCuratedPalettes
+import uniffi.cuttingmat_ffi.listSwissPalettes
 import uniffi.cuttingmat_ffi.renderRgbaIfChanged
 import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 
+private const val CARD_LONG_MM = 85.60f
+private const val CARD_SHORT_MM = 53.98f
+
 class GridMatConfigActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val store = PreferencesStore(this)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -100,6 +113,7 @@ class GridMatConfigActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GridMatConfiguratorScreen(
     store: PreferencesStore,
@@ -107,16 +121,45 @@ private fun GridMatConfiguratorScreen(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val osDark = (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    val osDark =
+        (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     var prefs by remember { mutableStateOf(store.load()) }
-    val palettes: List<FfiPaletteInfo> = remember { listCuratedPalettes() }
+    val cuttingMatPalettes: List<FfiPaletteInfo> = remember { listCuratedPalettes() }
+    val swissPalettes: List<FfiPaletteInfo> = remember { listSwissPalettes() }
+    val palettes: List<FfiPaletteInfo> = remember(prefs.appModeName) {
+        if (prefs.appModeName == "SWISS_CALENDAR") swissPalettes + cuttingMatPalettes
+        else cuttingMatPalettes + swissPalettes
+    }
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
     val displayMetrics = context.resources.displayMetrics
+    val deviceDisplay = remember(
+        configuration.screenWidthDp,
+        configuration.screenHeightDp,
+        configuration.orientation,
+    ) {
+        GridMatDisplayQueries.queryDisplayGeometry(context) ?: FfiDisplayGeometry(
+            monitorId = "android-fallback",
+            widthPx = 1080u,
+            heightPx = 2400u,
+            scaleFactor = displayMetrics.density.coerceIn(0.25f, 8.0f),
+            edidWidthMm = 70.0,
+            edidHeightMm = 155.0,
+            safeInsets = FfiSafeInsets(top = 96u, right = 0u, bottom = 48u, left = 0u),
+            dpiOverride = null,
+            isOled = true,
+        )
+    }
+    val realW = deviceDisplay.widthPx.toInt().coerceAtLeast(1)
+    val realH = deviceDisplay.heightPx.toInt().coerceAtLeast(1)
+    val autoCellPx = remember(deviceDisplay.scaleFactor) {
+        GridMatConfigMapper.resolveAutoCellPx(deviceDisplay.scaleFactor)
+    }
+
     val defaultCardWidthPx = remember(displayMetrics.xdpi) {
-        val dpi = if (displayMetrics.xdpi in 40f..800f) displayMetrics.xdpi.toDouble() else 420.0
-        (85.60 / 25.4) * dpi
+        val dpi = if (displayMetrics.xdpi in 40f..800f) displayMetrics.xdpi.toDouble() else 393.0
+        (CARD_LONG_MM.toDouble() / 25.4) * dpi
     }
     val sliderCardWidth = if (prefs.creditCardWidthPx > 0.0) {
         prefs.creditCardWidthPx.toFloat()
@@ -136,19 +179,11 @@ private fun GridMatConfiguratorScreen(
         store.save(next)
     }
 
-    LaunchedEffect(prefs, osDark) {
+    // Render preview at the phone's EXACT native resolution & safe insets so borders,
+    // rulers, font scale, and cell count match the live wallpaper 1:1 with zero cropping.
+    LaunchedEffect(prefs, osDark, deviceDisplay) {
+        delay(50)
         val rendered = withContext(Dispatchers.Default) {
-            val previewDisplay = FfiDisplayGeometry(
-                monitorId = "android-preview",
-                widthPx = 540u,
-                heightPx = 960u,
-                scaleFactor = displayMetrics.density.coerceIn(0.25f, 8.0f),
-                edidWidthMm = 70.0,
-                edidHeightMm = 124.0,
-                safeInsets = FfiSafeInsets(top = 48u, right = 0u, bottom = 36u, left = 0u),
-                dpiOverride = null,
-                isOled = true,
-            )
             val runtime = FfiRuntimeState(
                 osDarkMode = osDark,
                 timestampSecs = (System.currentTimeMillis() / 1000L).coerceAtLeast(0L).toULong(),
@@ -157,8 +192,8 @@ private fun GridMatConfiguratorScreen(
             )
             try {
                 val res = renderRgbaIfChanged(
-                    display = previewDisplay,
-                    config = GridMatConfigMapper.toFfiConfig(prefs),
+                    display = deviceDisplay,
+                    config = GridMatConfigMapper.toFfiConfig(prefs, deviceDisplay.scaleFactor),
                     runtime = runtime,
                     lastHash = null,
                 )
@@ -185,44 +220,63 @@ private fun GridMatConfiguratorScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .systemBarsPadding()
+            .displayCutoutPadding()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(
-            text = "GridMat",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            text = "100% offline procedural cutting-mat wallpaper. Zero idle loops.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "GridMat",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "100% offline procedural cutting-mat wallpaper · ${realW}×${realH} · zero idle loops.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
-        // Live preview card
+        // True native-aspect full-frame preview (shows all 4 borders & rulers with zero crop)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(9f / 12f)
+                .height(340.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF181A1C)),
+                .background(Color(0xFF101214))
+                .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val img = previewBitmap
-            if (img != null) {
-                Image(
-                    bitmap = img,
-                    contentDescription = "GridMat live wallpaper preview",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Text("Rendering preview…", style = MaterialTheme.typography.bodyMedium)
+            val aspect = (realW.toFloat() / realH.toFloat()).coerceIn(0.35f, 2.0f)
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(aspect)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(
+                        width = 1.5.dp,
+                        color = Color.White.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    .background(Color(0xFF181A1C)),
+                contentAlignment = Alignment.Center,
+            ) {
+                val img = previewBitmap
+                if (img != null) {
+                    Image(
+                        bitmap = img,
+                        contentDescription = "Full-frame GridMat live wallpaper preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text("Rendering…", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
-        // Primary CTA
         Button(
             onClick = onLaunchWallpaperPicker,
             modifier = Modifier.fillMaxWidth(),
@@ -230,32 +284,143 @@ private fun GridMatConfiguratorScreen(
             Text("Set Live Wallpaper")
         }
 
-        // Curated palettes
-        SectionTitle("Palette")
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        // Mode & Swiss Typographic Calendar
+        SectionTitle("Mode")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            palettes.forEach { palette ->
-                val selected = prefs.paletteId == palette.id
-                val swatchColor = parseHexColorOrDefault(palette.surfaceHex)
-                val borderColor = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.25f)
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(swatchColor)
-                        .border(if (selected) 3.dp else 1.dp, borderColor, CircleShape)
-                        .clickable { updatePrefs(prefs.copy(paletteId = palette.id)) }
+            listOf(
+                "CUTTING_MAT" to "Cutting Mat",
+                "SWISS_CALENDAR" to "Swiss Calendar",
+                "HYBRID" to "Hybrid",
+            ).forEach { (id, label) ->
+                FilterChip(
+                    selected = prefs.appModeName == id,
+                    onClick = {
+                        val nextPalette = if (id == "SWISS_CALENDAR" &&
+                            cuttingMatPalettes.any { it.id == prefs.paletteId }
+                        ) {
+                            "swiss_vermilion"
+                        } else {
+                            prefs.paletteId
+                        }
+                        updatePrefs(prefs.copy(appModeName = id, paletteId = nextPalette, darkPaletteId = nextPalette))
+                    },
+                    label = { Text(label) },
                 )
             }
         }
-        val activeName = palettes.firstOrNull { it.id == prefs.paletteId }?.name ?: prefs.paletteId
-        Text(
-            text = "Selected: $activeName",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (prefs.appModeName != "CUTTING_MAT") {
+            SectionTitle("Swiss Calendar")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(
+                    "AUTO" to "Auto",
+                    "STYLE_1" to "Style 1",
+                    "STYLE_2" to "Style 2",
+                    "PORTRAIT" to "Portrait",
+                    "FOLDABLE" to "Foldable",
+                ).forEach { (id, label) ->
+                    FilterChip(
+                        selected = prefs.calendarStyleName == id,
+                        onClick = { updatePrefs(prefs.copy(calendarStyleName = id)) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FilterChip(
+                    selected = prefs.weekendRuleName == "SAT_SUN",
+                    onClick = { updatePrefs(prefs.copy(weekendRuleName = "SAT_SUN")) },
+                    label = { Text("Sat–Sun") },
+                )
+                FilterChip(
+                    selected = prefs.weekendRuleName == "FRI_SAT",
+                    onClick = { updatePrefs(prefs.copy(weekendRuleName = "FRI_SAT")) },
+                    label = { Text("Fri–Sat") },
+                )
+                FilterChip(
+                    selected = prefs.progressModeName == "MONTHLY_RANGE",
+                    onClick = { updatePrefs(prefs.copy(progressModeName = "MONTHLY_RANGE")) },
+                    label = { Text("Range %") },
+                )
+                FilterChip(
+                    selected = prefs.progressModeName == "LIVE_EXACT",
+                    onClick = { updatePrefs(prefs.copy(progressModeName = "LIVE_EXACT")) },
+                    label = { Text("Live %") },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Live Today Highlight", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Updates once daily at 00:00:01 local time (off = 12 renders/year).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = prefs.todayHighlight,
+                    onCheckedChange = { updatePrefs(prefs.copy(todayHighlight = it)) },
+                )
+            }
+        }
+
+        // Palette & Theme Mode
+        SectionTitle("Palette")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = prefs.themeModeName != GridMatPrefs.THEME_MODE_AUTO_OS,
+                onClick = { updatePrefs(prefs.copy(themeModeName = GridMatPrefs.THEME_MODE_MANUAL)) },
+                label = { Text("Manual") },
+            )
+            FilterChip(
+                selected = prefs.themeModeName == GridMatPrefs.THEME_MODE_AUTO_OS,
+                onClick = { updatePrefs(prefs.copy(themeModeName = GridMatPrefs.THEME_MODE_AUTO_OS)) },
+                label = { Text("Auto OS Dark/Light") },
+            )
+        }
+
+        if (prefs.themeModeName != GridMatPrefs.THEME_MODE_AUTO_OS) {
+            PaletteSwatchRow(
+                palettes = palettes,
+                selectedId = prefs.paletteId,
+                onSelect = { id ->
+                    updatePrefs(prefs.copy(paletteId = id, darkPaletteId = id))
+                },
+            )
+        } else {
+            Text(
+                text = "Dark Mode Palette",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            PaletteSwatchRow(
+                palettes = palettes,
+                selectedId = prefs.darkPaletteId,
+                onSelect = { id -> updatePrefs(prefs.copy(darkPaletteId = id)) },
+            )
+            Text(
+                text = "Light Mode Palette",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            PaletteSwatchRow(
+                palettes = palettes,
+                selectedId = prefs.lightPaletteId,
+                onSelect = { id -> updatePrefs(prefs.copy(lightPaletteId = id)) },
+            )
+        }
 
         // Visual Mode & Shadow Profile
         SectionTitle("Lighting & Shadow")
@@ -272,11 +437,15 @@ private fun GridMatConfiguratorScreen(
             )
         }
         if (prefs.visualModeName == "FULL_SHADOW") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 listOf(
                     "WINDOW_BLINDS" to "Blinds",
                     "BOTANICAL_CANOPY" to "Canopy",
                     "STUDIO_VIGNETTE" to "Vignette",
+                    "DIAGONAL_DAPPLED" to "Dappled",
                 ).forEach { (id, label) ->
                     FilterChip(
                         selected = prefs.shadowProfileName == id,
@@ -287,7 +456,59 @@ private fun GridMatConfiguratorScreen(
             }
         }
 
-        // Measurement System & Alignment Mode
+        // Grid Style, Rulers & Guides
+        SectionTitle("Grid & Guides")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                "LINES" to "Lines",
+                "CROSSHAIRS" to "Crosshairs",
+                "DOTS" to "Dots",
+            ).forEach { (id, label) ->
+                FilterChip(
+                    selected = prefs.gridVariantName == id,
+                    onClick = { updatePrefs(prefs.copy(gridVariantName = id)) },
+                    label = { Text(label) },
+                )
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                "ALL_FOUR" to "All 4 Rulers",
+                "TOP_LEFT" to "Top / Left",
+                "NONE" to "No Rulers",
+            ).forEach { (id, label) ->
+                FilterChip(
+                    selected = prefs.rulerPlacementName == id,
+                    onClick = { updatePrefs(prefs.copy(rulerPlacementName = id)) },
+                    label = { Text(label) },
+                )
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FilterChip(
+                selected = prefs.showAngleGuides,
+                onClick = { updatePrefs(prefs.copy(showAngleGuides = !prefs.showAngleGuides)) },
+                label = { Text("30°/45°/60° Guides") },
+            )
+            FilterChip(
+                selected = prefs.showCenterCrosshair,
+                onClick = {
+                    updatePrefs(prefs.copy(showCenterCrosshair = !prefs.showCenterCrosshair))
+                },
+                label = { Text("Center Crosshair") },
+            )
+        }
+
+        // Scale & Units
         SectionTitle("Scale & Units")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
@@ -304,13 +525,45 @@ private fun GridMatConfiguratorScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = prefs.alignmentModeName == "PIXEL_PERFECT_SYMMETRIC",
-                onClick = { updatePrefs(prefs.copy(alignmentModeName = "PIXEL_PERFECT_SYMMETRIC")) },
+                onClick = {
+                    updatePrefs(prefs.copy(alignmentModeName = "PIXEL_PERFECT_SYMMETRIC"))
+                },
                 label = { Text("Symmetric") },
             )
             FilterChip(
                 selected = prefs.alignmentModeName == "PHYSICAL_ONE_TO_ONE",
                 onClick = { updatePrefs(prefs.copy(alignmentModeName = "PHYSICAL_ONE_TO_ONE")) },
                 label = { Text("1:1 Physical") },
+            )
+        }
+
+        if (prefs.alignmentModeName == "PIXEL_PERFECT_SYMMETRIC") {
+            val activeCellPx = if (prefs.targetCellPx > 0) prefs.targetCellPx else autoCellPx
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (prefs.targetCellPx == 0) {
+                        "Cell Spacing: Auto ($activeCellPx px)"
+                    } else {
+                        "Cell Spacing: $activeCellPx px"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (prefs.targetCellPx != 0) {
+                    TextButton(onClick = { updatePrefs(prefs.copy(targetCellPx = 0)) }) {
+                        Text("Reset Auto")
+                    }
+                }
+            }
+            Slider(
+                value = activeCellPx.toFloat().coerceIn(64f, 240f),
+                onValueChange = { v ->
+                    updatePrefs(prefs.copy(targetCellPx = v.roundToInt().coerceIn(64, 240)))
+                },
+                valueRange = 64f..240f,
             )
         }
 
@@ -334,59 +587,181 @@ private fun GridMatConfiguratorScreen(
             )
         }
 
-        // ISO/IEC 7810 ID-1 Credit-Card Calibration Slider
-        SectionTitle("Credit-Card 1:1 Calibration (85.60 × 53.98 mm)")
+        // True Physical 1:1 Portrait Credit-Card Calibration (short edge = 53.98 mm fits portrait phones!)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            SectionTitle("Credit-Card 1:1 Calibration")
+            if (prefs.alignmentModeName == "PHYSICAL_ONE_TO_ONE") {
+                Text(
+                    text = "Active",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
         Text(
-            text = "Hold a standard ISO/IEC 7810 ID-1 card against the frame below and slide until widths match.",
+            text = "Hold a standard ID-1 credit card vertically (short edge = 53.98 mm) against the white frame below and slide until the left and right edges match. Adjusting automatically enables 1:1 Physical mode.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        // Draw using raw physical pixels so cardShortPx matches physical mm directly.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(100.dp)
+                .height(176.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFF1F2428)),
             contentAlignment = Alignment.Center,
         ) {
-            val fraction = ((sliderCardWidth - 400f) / 1400f).coerceIn(0.2f, 0.92f)
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val cardW = size.width * fraction
-                val cardH = (cardW * (53.98f / 85.60f)).coerceAtMost(size.height * 0.82f)
-                val left = (size.width - cardW) * 0.5f
+                val cardShortPx = (sliderCardWidth * (CARD_SHORT_MM / CARD_LONG_MM))
+                    .coerceIn(60f, size.width - 12f)
+                val cardH = (size.height - 24f).coerceAtLeast(48f)
+                val left = (size.width - cardShortPx) * 0.5f
                 val top = (size.height - cardH) * 0.5f
+
+                // Card outer outline (exact physical width = 53.98 mm when calibrated)
                 drawRoundRect(
                     color = Color(0xFFE8EFEA),
                     topLeft = Offset(left, top),
-                    size = Size(cardW, cardH),
-                    cornerRadius = CornerRadius(12f, 12f),
-                    style = Stroke(width = 3f),
+                    size = Size(cardShortPx, cardH),
+                    cornerRadius = CornerRadius(24f, 24f),
+                    style = Stroke(width = 4f),
+                )
+                // Edge measurement tick marks along top border
+                val tickY = top - 10f
+                drawLine(
+                    color = Color(0xFF9DCBB8),
+                    start = Offset(left, tickY),
+                    end = Offset(left, top + 12f),
+                    strokeWidth = 3f,
+                )
+                drawLine(
+                    color = Color(0xFF9DCBB8),
+                    start = Offset(left + cardShortPx, tickY),
+                    end = Offset(left + cardShortPx, top + 12f),
+                    strokeWidth = 3f,
+                )
+                // Center dashed guide line
+                val midX = size.width * 0.5f
+                drawLine(
+                    color = Color(0x55E8EFEA),
+                    start = Offset(midX, top + 18f),
+                    end = Offset(midX, top + cardH - 18f),
+                    strokeWidth = 2f,
                 )
             }
         }
+
         Slider(
-            value = sliderCardWidth.coerceIn(400f, 1800f),
+            value = sliderCardWidth.coerceIn(500f, 2200f),
             onValueChange = { value ->
-                updatePrefs(prefs.copy(creditCardWidthPx = value.roundToInt().toDouble()))
+                updatePrefs(
+                    prefs.copy(
+                        creditCardWidthPx = value.roundToInt().toDouble(),
+                        alignmentModeName = "PHYSICAL_ONE_TO_ONE",
+                    )
+                )
             },
-            valueRange = 400f..1800f,
+            valueRange = 500f..2200f,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
+            val shortPx = (sliderCardWidth * (CARD_SHORT_MM / CARD_LONG_MM)).roundToInt()
             Text(
-                text = "Width: ${sliderCardWidth.roundToInt()} px",
+                text = "Short edge: $shortPx px (${sliderCardWidth.roundToInt()} px long)",
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(
-                text = calibratedPpi?.let { "Calibrated: ${"%.1f".format(it)} PPI" }
-                    ?: "Out of 40–600 PPI range",
+                text = calibratedPpi?.let { "${"%.1f".format(it)} PPI" } ?: "Out of range",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val next = (sliderCardWidth - 2f).coerceIn(500f, 2200f).roundToInt().toDouble()
+                    updatePrefs(
+                        prefs.copy(
+                            creditCardWidthPx = next,
+                            alignmentModeName = "PHYSICAL_ONE_TO_ONE",
+                        )
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("−2 px")
+            }
+            OutlinedButton(
+                onClick = {
+                    val next = (sliderCardWidth + 2f).coerceIn(500f, 2200f).roundToInt().toDouble()
+                    updatePrefs(
+                        prefs.copy(
+                            creditCardWidthPx = next,
+                            alignmentModeName = "PHYSICAL_ONE_TO_ONE",
+                        )
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("+2 px")
+            }
+            OutlinedButton(
+                onClick = { updatePrefs(prefs.copy(creditCardWidthPx = 0.0)) },
+                modifier = Modifier.weight(1.3f),
+            ) {
+                Text("Reset Auto")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
     }
+}
+
+@Composable
+private fun PaletteSwatchRow(
+    palettes: List<FfiPaletteInfo>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        palettes.forEach { palette ->
+            val selected = selectedId == palette.id
+            val swatchColor = parseHexColorOrDefault(palette.surfaceHex)
+            val borderColor = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                Color.White.copy(alpha = 0.28f)
+            }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(swatchColor)
+                    .border(if (selected) 3.dp else 1.dp, borderColor, CircleShape)
+                    .clickable { onSelect(palette.id) }
+            )
+        }
+    }
+    val activeName = palettes.firstOrNull { it.id == selectedId }?.name ?: selectedId
+    Text(
+        text = "Selected: $activeName",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

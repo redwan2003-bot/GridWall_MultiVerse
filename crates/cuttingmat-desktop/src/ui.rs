@@ -7,10 +7,10 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cuttingmat_core::{
-    compute_credit_card_ppi, render, AlignmentMode, CalibrationProfile, CustomPalette,
-    DisplayGeometry, GridVariant, MatConfig, MeasurementSystem, PaletteId, PaperGuide,
-    RulerPlacement, RuntimeState, ShadowProfile, ThemeMode, VisualMode, ISO_ID1_CARD_HEIGHT_MM,
-    ISO_ID1_CARD_WIDTH_MM,
+    compute_credit_card_ppi, render, AlignmentMode, AppMode, CalendarStyle, CalibrationProfile,
+    CustomPalette, DisplayGeometry, GridVariant, MatConfig, MeasurementSystem, PaletteId,
+    PaperGuide, RulerPlacement, RuntimeState, ShadowProfile, ThemeMode, VisualMode, WeekendRule,
+    YearProgressMode, ISO_ID1_CARD_HEIGHT_MM, ISO_ID1_CARD_WIDTH_MM,
 };
 use eframe::egui;
 
@@ -76,6 +76,10 @@ impl SettingsApp {
             PaletteId::WarmStudioCream => (false, 2, default_custom_palette()),
             PaletteId::DraftingSlateBlue => (false, 3, default_custom_palette()),
             PaletteId::TerracottaClay => (false, 4, default_custom_palette()),
+            PaletteId::SwissVermilion => (false, 5, default_custom_palette()),
+            PaletteId::SwissForestGreen => (false, 6, default_custom_palette()),
+            PaletteId::SwissObsidianAccent => (false, 7, default_custom_palette()),
+            PaletteId::SwissOledBlack => (false, 8, default_custom_palette()),
             PaletteId::Custom(c) => (true, 0, c.clone()),
         };
         let custom_shadow_hex = custom_palette
@@ -123,6 +127,9 @@ impl SettingsApp {
         } else {
             curated_palette_from_index(self.selected_curated)
         };
+        if self.config.theme_mode == ThemeMode::Light {
+            self.config.light_palette = self.config.palette.clone();
+        }
 
         self.config.paper_guides = ALL_PAPER_GUIDES
             .iter()
@@ -173,7 +180,13 @@ impl SettingsApp {
             low_power_mode: false,
         };
 
-        match render(&display, &self.config, &runtime) {
+        let mut preview_cfg = self.config.clone();
+        if preview_cfg.calendar.auto_tz {
+            preview_cfg.calendar.tz_offset_minutes =
+                crate::platform::query_local_tz_offset_minutes();
+        }
+
+        match render(&display, &preview_cfg, &runtime) {
             Ok(out) => {
                 let image = egui::ColorImage::from_rgba_unmultiplied(
                     [out.width_px as usize, out.height_px as usize],
@@ -233,6 +246,124 @@ impl eframe::App for SettingsApp {
                 ui.separator();
 
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    // Mode & Swiss Calendar
+                    ui.collapsing("Mode & Swiss Calendar", |ui| {
+                        egui::ComboBox::from_label("App Mode")
+                            .selected_text(format!("{:?}", self.config.app_mode))
+                            .show_ui(ui, |ui| {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.app_mode,
+                                        AppMode::CuttingMat,
+                                        "Cutting Mat",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.app_mode,
+                                        AppMode::SwissCalendar,
+                                        "Swiss Calendar",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.app_mode,
+                                        AppMode::Hybrid,
+                                        "Hybrid (Mat + Calendar)",
+                                    )
+                                    .changed();
+                            });
+                        if self.config.app_mode != AppMode::CuttingMat {
+                            egui::ComboBox::from_label("Calendar Style")
+                                .selected_text(format!("{:?}", self.config.calendar.style))
+                                .show_ui(ui, |ui| {
+                                    changed |= ui
+                                        .selectable_value(
+                                            &mut self.config.calendar.style,
+                                            CalendarStyle::Auto,
+                                            "Auto Adaptive",
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .selectable_value(
+                                            &mut self.config.calendar.style,
+                                            CalendarStyle::Style1GeometricCrop,
+                                            "Style 1: Geometric Crop",
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .selectable_value(
+                                            &mut self.config.calendar.style,
+                                            CalendarStyle::Style2EditorialRuled,
+                                            "Style 2: Editorial Ruled",
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .selectable_value(
+                                            &mut self.config.calendar.style,
+                                            CalendarStyle::PortraitMobile,
+                                            "Portrait Mobile",
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .selectable_value(
+                                            &mut self.config.calendar.style,
+                                            CalendarStyle::FoldableTablet,
+                                            "Foldable / Tablet",
+                                        )
+                                        .changed();
+                                });
+                            egui::ComboBox::from_label("Weekend Rule")
+                                .selected_text(self.config.calendar.weekend_rule.slug())
+                                .show_ui(ui, |ui| {
+                                    changed |= ui
+                                        .selectable_value(
+                                            &mut self.config.calendar.weekend_rule,
+                                            WeekendRule::SatSun,
+                                            "Sat-Sun (International)",
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .selectable_value(
+                                            &mut self.config.calendar.weekend_rule,
+                                            WeekendRule::FriSat,
+                                            "Fri-Sat (MENA / BD)",
+                                        )
+                                        .changed();
+                                });
+                            egui::ComboBox::from_label("Year Progress")
+                                .selected_text(format!("{:?}", self.config.calendar.progress_mode))
+                                .show_ui(ui, |ui| {
+                                    changed |= ui
+                                        .selectable_value(
+                                            &mut self.config.calendar.progress_mode,
+                                            YearProgressMode::MonthlyRange,
+                                            "Monthly Range (0-8%)",
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .selectable_value(
+                                            &mut self.config.calendar.progress_mode,
+                                            YearProgressMode::LiveExact,
+                                            "Live Exact (%)",
+                                        )
+                                        .changed();
+                                });
+                            changed |= ui
+                                .checkbox(
+                                    &mut self.config.calendar.show_today_highlight,
+                                    "Live Today Highlight",
+                                )
+                                .changed();
+                            changed |= ui
+                                .checkbox(
+                                    &mut self.config.calendar.show_date_stream_on_tablet,
+                                    "Show Date Stream on Tablet",
+                                )
+                                .changed();
+                        }
+                    });
+
                     // Palette & Theme
                     ui.collapsing("Palette & Theme", |ui| {
                         egui::ComboBox::from_label("Theme Mode")
@@ -265,16 +396,60 @@ impl eframe::App for SettingsApp {
                             .checkbox(&mut self.use_custom_palette, "Use Custom Hex Palette")
                             .changed();
 
-                        if !self.use_custom_palette {
+                        if self.config.theme_mode == ThemeMode::AutoOs {
                             let names = [
                                 "Classic Craft Green",
                                 "Matte Charcoal",
                                 "Warm Studio Cream",
                                 "Drafting Slate Blue",
                                 "Terracotta Clay",
+                                "Swiss Vermilion",
+                                "Swiss Forest Green",
+                                "Obsidian + Vermilion",
+                                "Pure OLED Black",
+                            ];
+                            let mut light_idx =
+                                index_from_curated_palette(&self.config.light_palette);
+                            let mut dark_idx =
+                                index_from_curated_palette(&self.config.dark_palette);
+                            egui::ComboBox::from_label("Light Mode Palette")
+                                .selected_text(names[light_idx.min(8)])
+                                .show_ui(ui, |ui| {
+                                    for (idx, name) in names.iter().enumerate() {
+                                        if ui.selectable_value(&mut light_idx, idx, *name).changed()
+                                        {
+                                            self.config.light_palette =
+                                                curated_palette_from_index(light_idx);
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                            egui::ComboBox::from_label("Dark Mode Palette")
+                                .selected_text(names[dark_idx.min(8)])
+                                .show_ui(ui, |ui| {
+                                    for (idx, name) in names.iter().enumerate() {
+                                        if ui.selectable_value(&mut dark_idx, idx, *name).changed()
+                                        {
+                                            self.config.dark_palette =
+                                                curated_palette_from_index(dark_idx);
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                        } else if !self.use_custom_palette {
+                            let names = [
+                                "Classic Craft Green",
+                                "Matte Charcoal",
+                                "Warm Studio Cream",
+                                "Drafting Slate Blue",
+                                "Terracotta Clay",
+                                "Swiss Vermilion",
+                                "Swiss Forest Green",
+                                "Obsidian + Vermilion",
+                                "Pure OLED Black",
                             ];
                             egui::ComboBox::from_label("Palette")
-                                .selected_text(names[self.selected_curated.min(4)])
+                                .selected_text(names[self.selected_curated.min(8)])
                                 .show_ui(ui, |ui| {
                                     for (idx, name) in names.iter().enumerate() {
                                         changed |= ui
@@ -368,6 +543,13 @@ impl eframe::App for SettingsApp {
                                         &mut self.config.shadow_profile,
                                         ShadowProfile::BotanicalCanopy,
                                         "BotanicalCanopy",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.config.shadow_profile,
+                                        ShadowProfile::DiagonalDappled,
+                                        "DiagonalDappled",
                                     )
                                     .changed();
                                 changed |= ui
@@ -667,7 +849,25 @@ fn curated_palette_from_index(idx: usize) -> PaletteId {
         2 => PaletteId::WarmStudioCream,
         3 => PaletteId::DraftingSlateBlue,
         4 => PaletteId::TerracottaClay,
+        5 => PaletteId::SwissVermilion,
+        6 => PaletteId::SwissForestGreen,
+        7 => PaletteId::SwissObsidianAccent,
+        8 => PaletteId::SwissOledBlack,
         _ => PaletteId::ClassicCraftGreen,
+    }
+}
+
+fn index_from_curated_palette(palette: &PaletteId) -> usize {
+    match palette {
+        PaletteId::MatteCharcoal => 1,
+        PaletteId::WarmStudioCream => 2,
+        PaletteId::DraftingSlateBlue => 3,
+        PaletteId::TerracottaClay => 4,
+        PaletteId::SwissVermilion => 5,
+        PaletteId::SwissForestGreen => 6,
+        PaletteId::SwissObsidianAccent => 7,
+        PaletteId::SwissOledBlack => 8,
+        _ => 0,
     }
 }
 

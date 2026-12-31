@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer cutting-mat border strictly inside adaptive icon safe zone (26..82) -->
+    <path
+        android:strokeColor="#E8EFEA"
+        android:strokeWidth="2.4"
+        android:strokeLineJoin="miter"
+        android:pathData="M31,31h46v46h-46z" />
+    <!-- Subtle inner major grid -->
+    <path
+        android:strokeColor="#88B5A4"
+        android:strokeWidth="1.1"
+        android:pathData="M46.3,31v46 M61.7,31v46 M31,46.3h46 M31,61.7h46" />
+    <!-- 45-degree diagonal drafting guide -->
+    <path
+        android:strokeColor="#A7D4C3"
+        android:strokeWidth="1.1"
+        android:strokeAlpha="0.8"
+        android:pathData="M31,77 L77,31" />
+    <!-- Center precision crosshair + ring -->
+    <path
+        android:strokeColor="#E8EFEA"
+        android:strokeWidth="1.8"
+        android:pathData="M54,48 A6,6 0 1,0 54,60 A6,6 0 1,0 54,48 Z" />
+    <path
+        android:strokeColor="#E8EFEA"
+        android:strokeWidth="1.4"
+        android:pathData="M54,43v22 M43,54h22" />
+    <!-- Corner L-bracket registration marks -->
+    <path
+        android:strokeColor="#CFE3DA"
+        android:strokeWidth="1.6"
+        android:pathData="M26,32v-6h6 M76,26h6v6 M26,76v6h6 M76,82h6v-6" />
+</vector>

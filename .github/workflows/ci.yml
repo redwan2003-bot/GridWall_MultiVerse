@@ -70,3 +70,6 @@ jobs:
       - name: Verify 12 canonical golden profiles (Linux)
         if: runner.os == 'Linux'
         run: python3 .agents/skills/debug-forensics-qa/scripts/golden_diff.py --verify
+      - name: Cross-verify perpetual calendar math 2020-2040 (Linux)
+        if: runner.os == 'Linux'
+        run: python3 .agents/skills/swiss-calendar-designer/scripts/verify_calendar_dates.py

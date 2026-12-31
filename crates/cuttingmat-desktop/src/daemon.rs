@@ -219,6 +219,12 @@ pub fn run_daemon() -> Result<(), DaemonError> {
                 );
             }
         }
+        if let Err(err) = native::spawn_login1_wake_listener(tx.clone()) {
+            tracing::info!(
+                error = %redact_pii(&err.to_string()),
+                "login1 sleep/wake listener unavailable; relying on midnight timer"
+            );
+        }
 
         let provider = native::LinuxDisplayProvider;
         let applier = LinuxWallpaperApplier::new(cache_dir.clone(), compositor);

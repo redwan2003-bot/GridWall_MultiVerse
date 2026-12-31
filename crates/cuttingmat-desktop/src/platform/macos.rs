@@ -287,6 +287,22 @@ pub mod native {
         emit_event(DisplayEvent::DisplayChanged);
     }
 
+    extern "C" fn observer_on_day_changed(
+        _this: *mut c_void,
+        _cmd: *mut c_void,
+        _note: *mut c_void,
+    ) {
+        emit_event(DisplayEvent::DateChanged);
+    }
+
+    extern "C" fn observer_on_timezone_changed(
+        _this: *mut c_void,
+        _cmd: *mut c_void,
+        _note: *mut c_void,
+    ) {
+        emit_event(DisplayEvent::TimeChanged);
+    }
+
     unsafe fn ns_string(text: &str) -> *mut c_void {
         let Ok(cstr) = CString::new(text) else {
             return std::ptr::null_mut();
@@ -355,6 +371,8 @@ pub mod native {
                     let sel_theme = sel_registerName(b"onThemeChanged:\0".as_ptr().cast());
                     let sel_wake = sel_registerName(b"onSystemWake:\0".as_ptr().cast());
                     let sel_params = sel_registerName(b"onScreenParamsChanged:\0".as_ptr().cast());
+                    let sel_day = sel_registerName(b"onCalendarDayChanged:\0".as_ptr().cast());
+                    let sel_tz = sel_registerName(b"onTimeZoneChanged:\0".as_ptr().cast());
                     let sig = b"v@:@\0".as_ptr().cast();
                     class_addMethod(
                         obs_cls,
@@ -372,6 +390,18 @@ pub mod native {
                         obs_cls,
                         sel_params,
                         observer_on_screen_params as *const () as *const c_void,
+                        sig,
+                    );
+                    class_addMethod(
+                        obs_cls,
+                        sel_day,
+                        observer_on_day_changed as *const () as *const c_void,
+                        sig,
+                    );
+                    class_addMethod(
+                        obs_cls,
+                        sel_tz,
+                        observer_on_timezone_changed as *const () as *const c_void,
                         sig,
                     );
                     objc_registerClassPair(obs_cls);
@@ -426,6 +456,18 @@ pub mod native {
                         observer,
                         sel_registerName(b"onScreenParamsChanged:\0".as_ptr().cast()),
                         "NSApplicationDidChangeScreenParametersNotification",
+                    );
+                    add_observer(
+                        nc,
+                        observer,
+                        sel_registerName(b"onCalendarDayChanged:\0".as_ptr().cast()),
+                        "NSCalendarDayChangedNotification",
+                    );
+                    add_observer(
+                        nc,
+                        observer,
+                        sel_registerName(b"onTimeZoneChanged:\0".as_ptr().cast()),
+                        "NSSystemTimeZoneDidChangeNotification",
                     );
                 }
             }
@@ -560,6 +602,34 @@ pub mod native {
             if !rl.is_null() {
                 CFRunLoopStop(rl);
             }
+        }
+    }
+
+    /// Queries the live macOS local timezone UTC offset in minutes via `NSTimeZone`.
+    pub fn query_macos_tz_offset_minutes() -> i32 {
+        let _pool = AutoreleasePool::new();
+        // SAFETY: `NSTimeZone` class/selectors are null-checked with exact Objective-C ABIs.
+        unsafe {
+            let cls = objc_getClass(b"NSTimeZone\0".as_ptr().cast());
+            if cls.is_null() {
+                return 0;
+            }
+            let msg_void: unsafe extern "C" fn(*mut c_void, *mut c_void) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_ptr: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_isize: unsafe extern "C" fn(*mut c_void, *mut c_void) -> isize =
+                std::mem::transmute(objc_msgSend as *const ());
+            msg_void(
+                cls,
+                sel_registerName(b"resetSystemTimeZone\0".as_ptr().cast()),
+            );
+            let tz = msg_ptr(cls, sel_registerName(b"localTimeZone\0".as_ptr().cast()));
+            if tz.is_null() {
+                return 0;
+            }
+            let secs = msg_isize(tz, sel_registerName(b"secondsFromGMT\0".as_ptr().cast()));
+            ((secs / 60) as i32).clamp(-720, 840)
         }
     }
 

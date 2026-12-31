@@ -7,7 +7,11 @@ struct ConfiguratorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var palettes: [FfiPaletteInfo] = listCuratedPalettes()
+    @State private var palettes: [FfiPaletteInfo] = listCuratedPalettes() + listSwissPalettes()
+    @State private var appMode: FfiAppMode = .cuttingMat
+    @State private var calendarStyle: FfiCalendarStyle = .auto
+    @State private var weekendRule: FfiWeekendRule = .satSun
+    @State private var todayHighlight: Bool = false
     @State private var selectedPaletteId: String = "classic_craft_green"
     @State private var visualMode: FfiVisualMode = .flat
     @State private var shadowProfile: FfiShadowProfile = .windowBlinds
@@ -34,6 +38,7 @@ struct ConfiguratorView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     previewCard
                     actionButtons
+                    modeSection
                     paletteSection
                     lightingSection
                     gridSection
@@ -57,7 +62,38 @@ struct ConfiguratorView: View {
     }
 
     private var renderKey: String {
-        "\(selectedPaletteId)|\(visualMode)|\(shadowProfile)|\(grainOpacity)|\(gridVariant)|\(measurementSystem)|\(alignmentMode)|\(enableOledShift)|\(respectClockZone)|\(useCalibration)|\(cardWidthPx)|\(colorScheme == .dark)|\(reduceMotion)|\(isLowPowerMode)"
+        "\(appMode)|\(calendarStyle)|\(weekendRule)|\(todayHighlight)|\(selectedPaletteId)|\(visualMode)|\(shadowProfile)|\(grainOpacity)|\(gridVariant)|\(measurementSystem)|\(alignmentMode)|\(enableOledShift)|\(respectClockZone)|\(useCalibration)|\(cardWidthPx)|\(colorScheme == .dark)|\(reduceMotion)|\(isLowPowerMode)"
+    }
+
+    private var modeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Mode").font(.headline)
+            Picker("Mode", selection: $appMode) {
+                Text("Cutting Mat").tag(FfiAppMode.cuttingMat)
+                Text("Swiss Calendar").tag(FfiAppMode.swissCalendar)
+                Text("Hybrid").tag(FfiAppMode.hybrid)
+            }
+            .pickerStyle(.segmented)
+
+            if appMode != .cuttingMat {
+                Picker("Calendar Style", selection: $calendarStyle) {
+                    Text("Auto").tag(FfiCalendarStyle.auto)
+                    Text("Style 1").tag(FfiCalendarStyle.style1GeometricCrop)
+                    Text("Style 2").tag(FfiCalendarStyle.style2EditorialRuled)
+                    Text("Portrait").tag(FfiCalendarStyle.portraitMobile)
+                    Text("Foldable").tag(FfiCalendarStyle.foldableTablet)
+                }
+                .pickerStyle(.menu)
+
+                Picker("Weekend Rule", selection: $weekendRule) {
+                    Text("Sat–Sun (International)").tag(FfiWeekendRule.satSun)
+                    Text("Fri–Sat (MENA / BD)").tag(FfiWeekendRule.friSat)
+                }
+                .pickerStyle(.segmented)
+
+                Toggle("Live Today Highlight", isOn: $todayHighlight)
+            }
+        }
     }
 
     private var previewCard: some View {
@@ -145,6 +181,7 @@ struct ConfiguratorView: View {
                     Text("Blinds").tag(FfiShadowProfile.windowBlinds)
                     Text("Canopy").tag(FfiShadowProfile.botanicalCanopy)
                     Text("Vignette").tag(FfiShadowProfile.studioVignette)
+                    Text("Dappled").tag(FfiShadowProfile.diagonalDappled)
                 }
                 .pickerStyle(.segmented)
             }
@@ -240,14 +277,14 @@ struct ConfiguratorView: View {
 
     private func buildRequest(preview: Bool) -> (FfiDisplayGeometry, FfiMatConfig, FfiRuntimeState) {
         let metrics = DeviceMetricsTable.current(includeLockScreenClockZone: respectClockZone)
-        let scaleDiv = preview ? 2.5 : 1.0
+        let scaleDiv = preview ? 2.0 : 1.0
         let widthPx = max(120, UInt32((Double(metrics.widthPx) / scaleDiv).rounded()))
         let heightPx = max(120, UInt32((Double(metrics.heightPx) / scaleDiv).rounded()))
         let display = FfiDisplayGeometry(
             monitorId: "ios-\(metrics.modelIdentifier)",
             widthPx: widthPx,
             heightPx: heightPx,
-            scaleFactor: metrics.scaleFactor,
+            scaleFactor: max(0.25, metrics.scaleFactor / Float(scaleDiv)),
             edidWidthMm: metrics.widthMm,
             edidHeightMm: metrics.heightMm,
             safeInsets: FfiSafeInsets(
@@ -256,7 +293,7 @@ struct ConfiguratorView: View {
                 bottom: UInt32((Double(metrics.safeBottomPx) / scaleDiv).rounded()),
                 left: 0
             ),
-            dpiOverride: metrics.ppi,
+            dpiOverride: metrics.ppi / scaleDiv,
             isOled: metrics.isOled
         )
 
@@ -265,8 +302,12 @@ struct ConfiguratorView: View {
         config.shadowProfile = shadowProfile
         config.grainOpacity = Float(grainOpacity)
         config.paletteId = selectedPaletteId
+        config.lightPaletteId = selectedPaletteId
         config.darkPaletteId = selectedPaletteId
-        config.themeMode = colorScheme == .dark ? .dark : .light
+        config.themeMode = .dark
+        config.dpiAwareChrome = true
+        config.targetCellPx = max(8, UInt32((Double(config.targetCellPx) / scaleDiv).rounded()))
+        config.userPaddingPx = UInt32((Double(config.userPaddingPx) / scaleDiv).rounded())
         config.gridVariant = gridVariant
         config.measurementSystem = measurementSystem
         config.alignmentMode = alignmentMode
@@ -275,7 +316,17 @@ struct ConfiguratorView: View {
             maxShiftPx: 4,
             intervalSecs: 1800
         )
-        config.creditCardWidthPx = useCalibration ? cardWidthPx : nil
+        config.creditCardWidthPx = useCalibration ? (cardWidthPx / scaleDiv) : nil
+        config.appMode = appMode
+        let tzMinutes = max(-720, min(840, TimeZone.current.secondsFromGMT() / 60))
+        config.calendar = FfiCalendarConfig(
+            style: calendarStyle,
+            weekendRule: weekendRule,
+            showTodayHighlight: todayHighlight,
+            showDateStreamOnTablet: false,
+            progressMode: .monthlyRange,
+            tzOffsetMinutes: Int32(tzMinutes)
+        )
 
         let runtime = FfiRuntimeState(
             osDarkMode: colorScheme == .dark,
@@ -362,10 +413,10 @@ private struct ShortcutsSetupWizardView: View {
                     Text("Open the Apple Shortcuts app and switch to the Automation tab.")
                 }
                 Section("Step 2 · Pick Your Trigger") {
-                    Text("Tap + and choose Time of Day, a Focus mode (Work / Sleep), or Appearance change. Select \"Run Immediately\" for zero-tap updates.")
+                    Text("Tap + and choose Time of Day (00:01 daily for Swiss Calendar), a Focus mode (Work / Sleep), or Appearance change. Select \"Run Immediately\" for zero-tap updates.")
                 }
                 Section("Step 3 · Add GridMat Action") {
-                    Text("Search for \"Render Cutting Mat\" (provided by GridMat), pick your Palette, Lighting Mode, and Dark Appearance setting.")
+                    Text("Search for \"Render Current Wallpaper (Swiss Calendar)\" or \"Render Cutting Mat\" (provided by GridMat), pick your mode, palette, weekend rule, and lighting.")
                 }
                 Section("Step 4 · Set Wallpaper Photo") {
                     Text("Add Apple's built-in \"Set Wallpaper Photo\" action below it, pass the output of Render Cutting Mat, and turn off \"Show Preview\" and \"Crop to Subject\".")

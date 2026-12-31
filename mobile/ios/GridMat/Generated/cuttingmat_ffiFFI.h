@@ -266,6 +266,12 @@ RustBuffer uniffi_cuttingmat_ffi_fn_func_list_curated_palettes(RustCallStatus *_
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CUTTINGMAT_FFI_FN_FUNC_LIST_SWISS_PALETTES
+#define UNIFFI_FFIDEF_UNIFFI_CUTTINGMAT_FFI_FN_FUNC_LIST_SWISS_PALETTES
+RustBuffer uniffi_cuttingmat_ffi_fn_func_list_swiss_palettes(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CUTTINGMAT_FFI_FN_FUNC_RENDER_PNG_IF_CHANGED
 #define UNIFFI_FFIDEF_UNIFFI_CUTTINGMAT_FFI_FN_FUNC_RENDER_PNG_IF_CHANGED
 RustBuffer uniffi_cuttingmat_ffi_fn_func_render_png_if_changed(RustBuffer display, RustBuffer config, RustBuffer runtime, RustBuffer last_hash, RustCallStatus *_Nonnull out_status
@@ -562,6 +568,12 @@ uint16_t uniffi_cuttingmat_ffi_checksum_func_ffi_core_version(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_CUTTINGMAT_FFI_CHECKSUM_FUNC_LIST_CURATED_PALETTES
 #define UNIFFI_FFIDEF_UNIFFI_CUTTINGMAT_FFI_CHECKSUM_FUNC_LIST_CURATED_PALETTES
 uint16_t uniffi_cuttingmat_ffi_checksum_func_list_curated_palettes(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CUTTINGMAT_FFI_CHECKSUM_FUNC_LIST_SWISS_PALETTES
+#define UNIFFI_FFIDEF_UNIFFI_CUTTINGMAT_FFI_CHECKSUM_FUNC_LIST_SWISS_PALETTES
+uint16_t uniffi_cuttingmat_ffi_checksum_func_list_swiss_palettes(void
     
 );
 #endif

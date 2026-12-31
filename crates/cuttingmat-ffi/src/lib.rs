@@ -9,11 +9,13 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use cuttingmat_core::{
     compute_credit_card_ppi as core_compute_credit_card_ppi, core_version,
-    curated_palette_metadata, encode_png, parse_hex_color, render_if_changed, AlignmentMode,
+    curated_palette_metadata, encode_png, parse_hex_color, render_if_changed,
+    swiss_palette_metadata, AlignmentMode, AppMode, CalendarConfig, CalendarStyle,
     CalibrationProfile, CustomPalette, DisplayGeometry, EdidStatus, GridLayout, GridVariant,
     MatConfig, MeasurementSystem, OledShiftConfig, PaletteId, PaperGuide, RenderDecision,
     RenderError, RgbaColor, RulerPlacement, RuntimeState, SafeInsets, ShadowProfile,
-    SolarSyncConfig, ThemeMode, VisualMode, MAX_CANVAS_DIM, MAX_CONFIG_BYTES, MAX_RGBA_BYTES,
+    SolarSyncConfig, ThemeMode, VisualMode, WeekendRule, YearProgressMode, MAX_CANVAS_DIM,
+    MAX_CONFIG_BYTES, MAX_RGBA_BYTES,
 };
 
 uniffi::setup_scaffolding!();
@@ -70,6 +72,50 @@ pub enum FfiShadowProfile {
     WindowBlinds,
     BotanicalCanopy,
     StudioVignette,
+    DiagonalDappled,
+}
+
+/// Top-level rendering mode for GridMat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiAppMode {
+    CuttingMat,
+    SwissCalendar,
+    Hybrid,
+}
+
+/// Swiss Typographic Calendar layout variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiCalendarStyle {
+    Auto,
+    Style1GeometricCrop,
+    Style2EditorialRuled,
+    PortraitMobile,
+    FoldableTablet,
+}
+
+/// Configurable weekend pair used for editorial weekend counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiWeekendRule {
+    SatSun,
+    FriSat,
+}
+
+/// Year-completion progress display mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiYearProgressMode {
+    MonthlyRange,
+    LiveExact,
+}
+
+/// Configuration specific to the Swiss Typographic Calendar Engine.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiCalendarConfig {
+    pub style: FfiCalendarStyle,
+    pub weekend_rule: FfiWeekendRule,
+    pub show_today_highlight: bool,
+    pub show_date_stream_on_tablet: bool,
+    pub progress_mode: FfiYearProgressMode,
+    pub tz_offset_minutes: i32,
 }
 
 /// Grid alignment strategy.
@@ -170,6 +216,9 @@ pub struct FfiMatConfig {
     pub solar_sync: FfiSolarSyncConfig,
     pub credit_card_width_px: Option<f64>,
     pub debug_overlay: bool,
+    pub dpi_aware_chrome: bool,
+    pub app_mode: FfiAppMode,
+    pub calendar: FfiCalendarConfig,
 }
 
 /// Runtime environmental signals that may alter effective rendering or freeze motion.
@@ -405,6 +454,23 @@ pub fn list_curated_palettes() -> Vec<FfiPaletteInfo> {
         .collect()
 }
 
+/// Lists metadata for the 4 built-in Swiss Typographic Calendar colorways.
+#[uniffi::export]
+pub fn list_swiss_palettes() -> Vec<FfiPaletteInfo> {
+    swiss_palette_metadata()
+        .into_iter()
+        .map(|meta| FfiPaletteInfo {
+            id: meta.id.to_owned(),
+            name: meta.name.to_owned(),
+            surface_hex: meta.surface_hex.to_owned(),
+            minor_hex: meta.minor_hex.to_owned(),
+            major_hex: meta.major_hex.to_owned(),
+            is_dark: meta.is_dark,
+            wcag_contrast_ratio: meta.wcag_contrast_ratio,
+        })
+        .collect()
+}
+
 /// Returns the default mobile cutting-mat configuration matching core defaults.
 #[uniffi::export]
 pub fn default_mat_config() -> FfiMatConfig {
@@ -418,6 +484,7 @@ pub fn default_mat_config() -> FfiMatConfig {
             ShadowProfile::WindowBlinds => FfiShadowProfile::WindowBlinds,
             ShadowProfile::BotanicalCanopy => FfiShadowProfile::BotanicalCanopy,
             ShadowProfile::StudioVignette => FfiShadowProfile::StudioVignette,
+            ShadowProfile::DiagonalDappled => FfiShadowProfile::DiagonalDappled,
         },
         shadow_angle_deg: cfg.shadow_angle_deg,
         shadow_softness: cfg.shadow_softness,
@@ -469,6 +536,16 @@ pub fn default_mat_config() -> FfiMatConfig {
         },
         credit_card_width_px: cfg.calibration.map(|c| c.credit_card_width_px),
         debug_overlay: cfg.debug_overlay,
+        dpi_aware_chrome: cfg.dpi_aware_chrome,
+        app_mode: FfiAppMode::CuttingMat,
+        calendar: FfiCalendarConfig {
+            style: FfiCalendarStyle::Auto,
+            weekend_rule: FfiWeekendRule::SatSun,
+            show_today_highlight: false,
+            show_date_stream_on_tablet: false,
+            progress_mode: FfiYearProgressMode::MonthlyRange,
+            tz_offset_minutes: 0,
+        },
     }
 }
 
@@ -614,6 +691,7 @@ fn convert_config(cfg: &FfiMatConfig) -> Result<MatConfig, FfiError> {
             FfiShadowProfile::WindowBlinds => ShadowProfile::WindowBlinds,
             FfiShadowProfile::BotanicalCanopy => ShadowProfile::BotanicalCanopy,
             FfiShadowProfile::StudioVignette => ShadowProfile::StudioVignette,
+            FfiShadowProfile::DiagonalDappled => ShadowProfile::DiagonalDappled,
         },
         shadow_angle_deg: cfg.shadow_angle_deg,
         shadow_softness: cfg.shadow_softness,
@@ -665,6 +743,34 @@ fn convert_config(cfg: &FfiMatConfig) -> Result<MatConfig, FfiError> {
         },
         calibration,
         debug_overlay: cfg.debug_overlay,
+        dpi_aware_chrome: cfg.dpi_aware_chrome,
+        app_mode: match cfg.app_mode {
+            FfiAppMode::CuttingMat => AppMode::CuttingMat,
+            FfiAppMode::SwissCalendar => AppMode::SwissCalendar,
+            FfiAppMode::Hybrid => AppMode::Hybrid,
+        },
+        calendar: CalendarConfig {
+            style: match cfg.calendar.style {
+                FfiCalendarStyle::Auto => CalendarStyle::Auto,
+                FfiCalendarStyle::Style1GeometricCrop => CalendarStyle::Style1GeometricCrop,
+                FfiCalendarStyle::Style2EditorialRuled => CalendarStyle::Style2EditorialRuled,
+                FfiCalendarStyle::PortraitMobile => CalendarStyle::PortraitMobile,
+                FfiCalendarStyle::FoldableTablet => CalendarStyle::FoldableTablet,
+            },
+            weekend_rule: match cfg.calendar.weekend_rule {
+                FfiWeekendRule::SatSun => WeekendRule::SatSun,
+                FfiWeekendRule::FriSat => WeekendRule::FriSat,
+            },
+            show_today_highlight: cfg.calendar.show_today_highlight,
+            show_date_stream_on_tablet: cfg.calendar.show_date_stream_on_tablet,
+            progress_mode: match cfg.calendar.progress_mode {
+                FfiYearProgressMode::MonthlyRange => YearProgressMode::MonthlyRange,
+                FfiYearProgressMode::LiveExact => YearProgressMode::LiveExact,
+            },
+            tz_offset_minutes: cfg.calendar.tz_offset_minutes,
+            auto_tz: false,
+            date_override: None,
+        },
     }
     .clamped())
 }
@@ -716,6 +822,10 @@ fn parse_palette_id(raw: &str, field_name: &str) -> Result<PaletteId, FfiError> 
         "warm_studio_cream" => Ok(PaletteId::WarmStudioCream),
         "drafting_slate_blue" => Ok(PaletteId::DraftingSlateBlue),
         "terracotta_clay" => Ok(PaletteId::TerracottaClay),
+        "swiss_vermilion" => Ok(PaletteId::SwissVermilion),
+        "swiss_forest_green" => Ok(PaletteId::SwissForestGreen),
+        "swiss_obsidian_accent" => Ok(PaletteId::SwissObsidianAccent),
+        "swiss_oled_black" => Ok(PaletteId::SwissOledBlack),
         s if s.starts_with('#') => {
             let surface = parse_hex_color(s).map_err(|e| {
                 FfiError::InvalidInput(format!("invalid {field_name} hex color: {e}"))
@@ -737,6 +847,10 @@ fn palette_to_id_string(palette: &PaletteId) -> String {
         PaletteId::WarmStudioCream => "warm_studio_cream".to_string(),
         PaletteId::DraftingSlateBlue => "drafting_slate_blue".to_string(),
         PaletteId::TerracottaClay => "terracotta_clay".to_string(),
+        PaletteId::SwissVermilion => "swiss_vermilion".to_string(),
+        PaletteId::SwissForestGreen => "swiss_forest_green".to_string(),
+        PaletteId::SwissObsidianAccent => "swiss_obsidian_accent".to_string(),
+        PaletteId::SwissOledBlack => "swiss_oled_black".to_string(),
         PaletteId::Custom(c) => c.surface.clone(),
     }
 }
@@ -886,6 +1000,44 @@ fn format_normalized_toml(cfg: &MatConfig) -> String {
     }
     out.push_str(&format!("user_padding_px = {}\n", cfg.user_padding_px));
     out.push_str(&format!("debug_overlay = {}\n", cfg.debug_overlay));
+    out.push_str(&format!("dpi_aware_chrome = {}\n", cfg.dpi_aware_chrome));
+    out.push_str(&format!(
+        "app_mode = \"{}\"\n",
+        format_app_mode(cfg.app_mode)
+    ));
+
+    out.push_str("\n[calendar]\n");
+    out.push_str(&format!(
+        "style = \"{}\"\n",
+        format_calendar_style(cfg.calendar.style)
+    ));
+    match cfg.calendar.weekend_rule {
+        WeekendRule::SatSun => out.push_str("weekend_rule = \"SatSun\"\n"),
+        WeekendRule::FriSat => out.push_str("weekend_rule = \"FriSat\"\n"),
+        WeekendRule::Custom(a, b) => {
+            out.push_str(&format!("weekend_rule = {{ Custom = [{a}, {b}] }}\n"));
+        }
+    }
+    out.push_str(&format!(
+        "show_today_highlight = {}\n",
+        cfg.calendar.show_today_highlight
+    ));
+    out.push_str(&format!(
+        "show_date_stream_on_tablet = {}\n",
+        cfg.calendar.show_date_stream_on_tablet
+    ));
+    out.push_str(&format!(
+        "progress_mode = \"{}\"\n",
+        format_progress_mode(cfg.calendar.progress_mode)
+    ));
+    out.push_str(&format!(
+        "tz_offset_minutes = {}\n",
+        cfg.calendar.tz_offset_minutes
+    ));
+    out.push_str(&format!("auto_tz = {}\n", cfg.calendar.auto_tz));
+    if let Some((y, m, d)) = cfg.calendar.date_override {
+        out.push_str(&format!("date_override = [{y}, {m}, {d}]\n"));
+    }
 
     out.push_str("\n[oled_shift]\n");
     out.push_str(&format!("enabled = {}\n", cfg.oled_shift.enabled));
@@ -930,6 +1082,10 @@ fn append_palette_key(out: &mut String, key: &str, palette: &PaletteId) {
         PaletteId::WarmStudioCream => "WarmStudioCream",
         PaletteId::DraftingSlateBlue => "DraftingSlateBlue",
         PaletteId::TerracottaClay => "TerracottaClay",
+        PaletteId::SwissVermilion => "SwissVermilion",
+        PaletteId::SwissForestGreen => "SwissForestGreen",
+        PaletteId::SwissObsidianAccent => "SwissObsidianAccent",
+        PaletteId::SwissOledBlack => "SwissOledBlack",
         PaletteId::Custom(_) => return,
     };
     out.push_str(&format!("{key} = \"{variant}\"\n"));
@@ -975,11 +1131,37 @@ fn format_visual_mode(m: VisualMode) -> &'static str {
     }
 }
 
+fn format_app_mode(m: AppMode) -> &'static str {
+    match m {
+        AppMode::CuttingMat => "CuttingMat",
+        AppMode::SwissCalendar => "SwissCalendar",
+        AppMode::Hybrid => "Hybrid",
+    }
+}
+
+fn format_calendar_style(s: CalendarStyle) -> &'static str {
+    match s {
+        CalendarStyle::Auto => "Auto",
+        CalendarStyle::Style1GeometricCrop => "Style1GeometricCrop",
+        CalendarStyle::Style2EditorialRuled => "Style2EditorialRuled",
+        CalendarStyle::PortraitMobile => "PortraitMobile",
+        CalendarStyle::FoldableTablet => "FoldableTablet",
+    }
+}
+
+fn format_progress_mode(p: YearProgressMode) -> &'static str {
+    match p {
+        YearProgressMode::MonthlyRange => "MonthlyRange",
+        YearProgressMode::LiveExact => "LiveExact",
+    }
+}
+
 fn format_shadow_profile(p: ShadowProfile) -> &'static str {
     match p {
         ShadowProfile::WindowBlinds => "WindowBlinds",
         ShadowProfile::BotanicalCanopy => "BotanicalCanopy",
         ShadowProfile::StudioVignette => "StudioVignette",
+        ShadowProfile::DiagonalDappled => "DiagonalDappled",
     }
 }
 
@@ -1232,5 +1414,108 @@ max_shift_px = 99
             assert!(p.wcag_contrast_ratio > 2.5);
         }
         assert!(!ffi_core_version().is_empty());
+    }
+
+    #[test]
+    fn dpi_aware_chrome_flag_scales_gutter_and_round_trips_toml() {
+        let mut display = sample_display();
+        display.width_px = 1080;
+        display.height_px = 2400;
+        display.scale_factor = 3.0;
+        let rt = sample_runtime();
+
+        let mut cfg = default_mat_config();
+        assert!(!cfg.dpi_aware_chrome);
+        cfg.dpi_aware_chrome = true;
+
+        let res = render_rgba_if_changed(display, cfg, rt, None);
+        assert!(res.is_ok());
+        if let Ok(r) = res {
+            assert_eq!(r.status, FfiRenderStatus::Rendered);
+            let layout = r.layout;
+            assert!(layout.is_some());
+            if let Some(l) = layout {
+                assert!(
+                    l.mat_x - l.usable_x > 28,
+                    "expected dpi-scaled gutter > 28 px"
+                );
+            }
+        }
+
+        let norm = validate_and_normalize_config_toml("dpi_aware_chrome = true\n".to_string());
+        assert!(norm.ok);
+        assert!(norm.normalized_toml.contains("dpi_aware_chrome = true"));
+    }
+
+    #[test]
+    fn calendar_toml_round_trips_and_lists_four_swiss_palettes() {
+        let raw = r#"
+app_mode = "SwissCalendar"
+palette = "SwissObsidianAccent"
+
+[calendar]
+style = "Style2EditorialRuled"
+weekend_rule = "FriSat"
+show_today_highlight = true
+show_date_stream_on_tablet = true
+progress_mode = "LiveExact"
+tz_offset_minutes = 360
+auto_tz = false
+date_override = [2027, 2, 14]
+"#;
+        let res = validate_and_normalize_config_toml(raw.to_string());
+        assert!(res.ok, "unexpected error: {:?}", res.error);
+        assert!(res.normalized_toml.contains("app_mode = \"SwissCalendar\""));
+        assert!(res
+            .normalized_toml
+            .contains("style = \"Style2EditorialRuled\""));
+        assert!(res.normalized_toml.contains("weekend_rule = \"FriSat\""));
+        assert!(res.normalized_toml.contains("show_today_highlight = true"));
+        assert!(res
+            .normalized_toml
+            .contains("show_date_stream_on_tablet = true"));
+        assert!(res
+            .normalized_toml
+            .contains("progress_mode = \"LiveExact\""));
+        assert!(res.normalized_toml.contains("tz_offset_minutes = 360"));
+        assert!(res.normalized_toml.contains("auto_tz = false"));
+        assert!(res
+            .normalized_toml
+            .contains("date_override = [2027, 2, 14]"));
+
+        let parsed = match MatConfig::from_toml_bytes(res.normalized_toml.as_bytes()) {
+            Ok(v) => v,
+            Err(e) => panic!("normalized calendar TOML must round-trip cleanly: {e}"),
+        };
+        assert_eq!(parsed.app_mode, AppMode::SwissCalendar);
+        assert_eq!(parsed.calendar.style, CalendarStyle::Style2EditorialRuled);
+        assert_eq!(parsed.calendar.weekend_rule, WeekendRule::FriSat);
+        assert!(parsed.calendar.show_today_highlight);
+        assert!(parsed.calendar.show_date_stream_on_tablet);
+        assert_eq!(parsed.calendar.progress_mode, YearProgressMode::LiveExact);
+        assert_eq!(parsed.calendar.tz_offset_minutes, 360);
+        assert!(!parsed.calendar.auto_tz);
+        assert_eq!(parsed.calendar.date_override, Some((2027, 2, 14)));
+
+        // Custom weekend pair round-trip.
+        let custom_raw = "app_mode = \"Hybrid\"\n[calendar]\nweekend_rule = { Custom = [4, 6] }\n";
+        let custom_res = validate_and_normalize_config_toml(custom_raw.to_string());
+        assert!(custom_res.ok, "unexpected error: {:?}", custom_res.error);
+        let custom_parsed = match MatConfig::from_toml_bytes(custom_res.normalized_toml.as_bytes())
+        {
+            Ok(v) => v,
+            Err(e) => panic!("custom weekend rule round-trips: {e}"),
+        };
+        assert_eq!(
+            custom_parsed.calendar.weekend_rule,
+            WeekendRule::Custom(4, 6)
+        );
+
+        let swiss = list_swiss_palettes();
+        assert_eq!(swiss.len(), 4);
+        assert_eq!(swiss[0].id, "swiss_vermilion");
+        assert_eq!(swiss[1].id, "swiss_forest_green");
+        assert_eq!(swiss[2].id, "swiss_obsidian_accent");
+        assert_eq!(swiss[3].id, "swiss_oled_black");
     }
 }

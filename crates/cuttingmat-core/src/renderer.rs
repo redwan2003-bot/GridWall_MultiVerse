@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use tiny_skia::{LineCap, LineJoin, Paint, PathBuilder, PixmapMut, Stroke, StrokeDash, Transform};
 
 use crate::config::{
-    GridVariant, MatConfig, MeasurementSystem, PaperGuide, RenderError, RulerPlacement,
+    AppMode, GridVariant, MatConfig, MeasurementSystem, PaperGuide, RenderError, RulerPlacement,
     RuntimeState, VisualMode,
 };
 use crate::geometry::{
@@ -12,9 +12,10 @@ use crate::geometry::{
 };
 use crate::grain::fill_surface_background;
 use crate::hash::{compute_solar_state, compute_state_hash};
+use crate::modes::render_swiss_overlay;
 use crate::palette::{resolve_palette, ResolvedPalette, RgbaColor};
 use crate::shadow::apply_shadow_pass;
-use crate::typography::{render_labels_and_stamp, GlyphCache};
+use crate::typography::{render_labels_and_stamp_scaled, GlyphCache};
 
 /// Result of a full deterministic wallpaper render pass.
 #[derive(Debug, Clone)]
@@ -65,6 +66,17 @@ pub fn render_if_changed(
     Ok(RenderDecision::Rendered(out))
 }
 
+pub(crate) fn render_cutting_mat_internal(
+    display: &DisplayGeometry,
+    cfg: &MatConfig,
+    runtime: &RuntimeState,
+    layout: GridLayout,
+    state_hash: [u8; 32],
+    byte_len: usize,
+) -> Result<RenderOutput, RenderError> {
+    render_internal(display, cfg, runtime, layout, state_hash, byte_len)
+}
+
 fn render_internal(
     display: &DisplayGeometry,
     cfg: &MatConfig,
@@ -83,21 +95,56 @@ fn render_internal(
     // Layer 1: Seamless surface fill + optional blue-noise micro-grain
     fill_surface_background(&mut pixels, w, h, palette.surface, cfg.grain_opacity);
 
-    // Layer 2: Exact integer-snapped grid lines/crosshairs/dots, micro-ticks & outer border
-    draw_grid_and_ticks(&mut pixels, w, h, &layout, cfg, &palette);
-
-    // Layer 3: Clipped diagonal angle guides, paper guides, center crosshair & corner registration marks
-    draw_vector_guides(
-        &mut pixels,
-        display.width_px,
-        display.height_px,
-        &layout,
-        cfg,
-        &palette,
-    );
-
-    // Layer 4: Adaptive non-overlapping ruler typography & corner metadata stamp
-    render_labels_and_stamp(&mut pixels, w, h, &layout, cfg, palette.text)?;
+    match cfg.app_mode {
+        AppMode::CuttingMat => {
+            let ui_scale = crate::geometry::effective_ui_scale(display, cfg);
+            draw_grid_and_ticks(&mut pixels, w, h, &layout, cfg, &palette, ui_scale);
+            draw_vector_guides(
+                &mut pixels,
+                display.width_px,
+                display.height_px,
+                &layout,
+                cfg,
+                &palette,
+                ui_scale,
+            );
+            render_labels_and_stamp_scaled(
+                &mut pixels,
+                w,
+                h,
+                &layout,
+                cfg,
+                palette.text,
+                ui_scale,
+            )?;
+        }
+        AppMode::SwissCalendar => {
+            render_swiss_overlay(&mut pixels, display, &layout, cfg, runtime, &palette, false)?;
+        }
+        AppMode::Hybrid => {
+            let ui_scale = crate::geometry::effective_ui_scale(display, cfg);
+            draw_grid_and_ticks(&mut pixels, w, h, &layout, cfg, &palette, ui_scale);
+            draw_vector_guides(
+                &mut pixels,
+                display.width_px,
+                display.height_px,
+                &layout,
+                cfg,
+                &palette,
+                ui_scale,
+            );
+            render_labels_and_stamp_scaled(
+                &mut pixels,
+                w,
+                h,
+                &layout,
+                cfg,
+                palette.text,
+                ui_scale,
+            )?;
+            render_swiss_overlay(&mut pixels, display, &layout, cfg, runtime, &palette, true)?;
+        }
+    }
 
     // Layer 5: Fused directional shadow + ambient solar tint + 8x8 Bayer ordered dithering
     if cfg.visual_mode == VisualMode::FullShadow && cfg.shadow_opacity > 0.0 {
@@ -140,6 +187,7 @@ fn draw_grid_and_ticks(
     layout: &GridLayout,
     cfg: &MatConfig,
     palette: &ResolvedPalette,
+    ui_scale: f32,
 ) {
     let gx = layout.grid_rect.x as f64;
     let gy = layout.grid_rect.y as f64;
@@ -273,17 +321,20 @@ fn draw_grid_and_ticks(
     }
 
     // Edge micro-ticks inside mat perimeter
+    let scaled = ui_scale > 1.0001;
     if cfg.show_micro_ticks && cfg.ruler_placement != RulerPlacement::None {
         let subdivs: u32 = match cfg.measurement_system {
             MeasurementSystem::Metric => {
-                if layout.cell_px_x_f64 >= 36.0 {
+                let threshold = if scaled { 36.0 * ui_scale as f64 } else { 36.0 };
+                if layout.cell_px_x_f64 >= threshold {
                     10
                 } else {
                     4
                 }
             }
             MeasurementSystem::Imperial => {
-                if layout.cell_px_x_f64 >= 48.0 {
+                let threshold = if scaled { 48.0 * ui_scale as f64 } else { 48.0 };
+                if layout.cell_px_x_f64 >= threshold {
                     8
                 } else {
                     4
@@ -291,16 +342,25 @@ fn draw_grid_and_ticks(
             }
         };
         let draw_all = cfg.ruler_placement == RulerPlacement::AllFour;
+        let max_tick = (layout.cell_px_x.min(layout.cell_px_y) as usize / 3).max(4);
+        let scale_tick = |base: usize| {
+            if scaled {
+                ((base as f32 * ui_scale).round() as usize).min(max_tick)
+            } else {
+                base
+            }
+        };
 
         for c in 0..layout.cols {
             for s in 1..subdivs {
-                let tick_len = if s * 2 == subdivs {
+                let base_tick = if s * 2 == subdivs {
                     8usize
                 } else if subdivs == 8 && s % 2 == 0 {
                     6
                 } else {
                     4
                 };
+                let tick_len = scale_tick(base_tick);
                 let tx = snap_hairline(
                     gx + (c as f64 + s as f64 / subdivs as f64) * layout.cell_px_x_f64,
                 )
@@ -319,13 +379,14 @@ fn draw_grid_and_ticks(
 
         for r in 0..layout.rows {
             for s in 1..subdivs {
-                let tick_len = if s * 2 == subdivs {
+                let base_tick = if s * 2 == subdivs {
                     8usize
                 } else if subdivs == 8 && s % 2 == 0 {
                     6
                 } else {
                     4
                 };
+                let tick_len = scale_tick(base_tick);
                 let ty = snap_hairline(
                     gy + (r as f64 + s as f64 / subdivs as f64) * layout.cell_px_y_f64,
                 )
@@ -362,9 +423,26 @@ fn draw_grid_and_ticks(
     blend_vline(pixels, w, h, bx1, by0, by1, palette.border);
 
     // Subtle corner L-bracket registration marks outside the grid border
-    if x0 >= 12 && y0 >= 12 && bx1 + 12 < w && by1 + 12 < h {
-        let len = 8usize;
-        let off = 6usize;
+    let min_corner_margin = if scaled {
+        (12.0 * ui_scale).round() as usize
+    } else {
+        12
+    };
+    if x0 >= min_corner_margin
+        && y0 >= min_corner_margin
+        && bx1 + min_corner_margin < w
+        && by1 + min_corner_margin < h
+    {
+        let len = if scaled {
+            (8.0 * ui_scale).round() as usize
+        } else {
+            8
+        };
+        let off = if scaled {
+            (6.0 * ui_scale).round() as usize
+        } else {
+            6
+        };
         let mark = RgbaColor::new(palette.border.r, palette.border.g, palette.border.b, 150);
         // Top-left
         blend_hline(pixels, w, h, bx0 - off, bx0 - off + len, by0 - off, mark);
@@ -388,6 +466,7 @@ fn draw_vector_guides(
     layout: &GridLayout,
     cfg: &MatConfig,
     palette: &ResolvedPalette,
+    ui_scale: f32,
 ) {
     let any_guides =
         cfg.show_angle_guides || cfg.show_center_crosshair || !cfg.paper_guides.is_empty();
@@ -415,6 +494,17 @@ fn draw_vector_guides(
     let bounds = [gx, gy, g_right, g_bottom];
 
     // 30° / 45° / 60° angle rays analytically clipped strictly inside `grid_rect`
+    let scaled = ui_scale > 1.0001;
+    let guide_w = if scaled {
+        (0.75 * ui_scale).clamp(1.0, 2.25)
+    } else {
+        1.0
+    };
+    let guide_dash = if scaled {
+        vec![6.0 * ui_scale, 6.0 * ui_scale]
+    } else {
+        vec![6.0, 6.0]
+    };
     if cfg.show_angle_guides {
         let ray_len = (gw * gw + gh * gh).sqrt() * 1.1;
         let mut pb = PathBuilder::new();
@@ -439,8 +529,8 @@ fn draw_vector_guides(
         }
         if let Some(path) = pb.finish() {
             let stroke = Stroke {
-                width: 1.0,
-                dash: StrokeDash::new(vec![6.0, 6.0], 0.0),
+                width: guide_w,
+                dash: StrokeDash::new(guide_dash, 0.0),
                 line_cap: LineCap::Butt,
                 line_join: LineJoin::Miter,
                 ..Stroke::default()
@@ -451,9 +541,20 @@ fn draw_vector_guides(
 
     // Dashed paper / aspect frame guides centered on `grid_rect` (clipped to grid bounds)
     if !cfg.paper_guides.is_empty() {
-        let dash = StrokeDash::new(vec![8.0, 5.0], 0.0);
+        let dash = StrokeDash::new(
+            if scaled {
+                vec![8.0 * ui_scale, 5.0 * ui_scale]
+            } else {
+                vec![8.0, 5.0]
+            },
+            0.0,
+        );
         let stroke = Stroke {
-            width: 1.25,
+            width: if scaled {
+                (0.85 * ui_scale).clamp(1.25, 2.5)
+            } else {
+                1.25
+            },
             dash,
             ..Stroke::default()
         };
@@ -511,7 +612,11 @@ fn draw_vector_guides(
             center_paint.set_color(palette.border.to_tiny_skia());
             center_paint.anti_alias = true;
             let stroke = Stroke {
-                width: 1.25,
+                width: if scaled {
+                    (0.85 * ui_scale).clamp(1.25, 2.5)
+                } else {
+                    1.25
+                },
                 ..Stroke::default()
             };
             pixmap.stroke_path(&path, &center_paint, &stroke, Transform::identity(), None);
@@ -846,6 +951,35 @@ mod tests {
         };
         let second = render_if_changed(&d, &cfg, &rt, Some(hash))?;
         assert!(matches!(second, RenderDecision::Unchanged { state_hash } if state_hash == hash));
+        Ok(())
+    }
+
+    #[test]
+    fn dpi_aware_chrome_scales_gutter_without_altering_default_hash() -> Result<(), RenderError> {
+        let mut d = DisplayGeometry::new("ANDROID-OLED", 1080, 2400);
+        d.scale_factor = 3.0;
+        let rt = RuntimeState::default();
+
+        let default_cfg = MatConfig::default();
+        let default_out = render(&d, &default_cfg, &rt)?;
+        assert_eq!(
+            default_out.layout.margin_left
+                - (default_out.layout.usable_rect.width - default_out.layout.grid_rect.width) / 2,
+            0
+        );
+        assert!(default_out.layout.mat_rect.x - default_out.layout.usable_rect.x == 28);
+
+        let scaled_cfg = MatConfig {
+            dpi_aware_chrome: true,
+            ..MatConfig::default()
+        };
+        let scaled_out = render(&d, &scaled_cfg, &rt)?;
+        let scaled_gutter = scaled_out.layout.mat_rect.x - scaled_out.layout.usable_rect.x;
+        assert!(
+            scaled_gutter > 28,
+            "expected scaled gutter > 28, got {scaled_gutter}"
+        );
+        assert_ne!(default_out.state_hash, scaled_out.state_hash);
         Ok(())
     }
 

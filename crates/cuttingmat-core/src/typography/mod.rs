@@ -1,3 +1,5 @@
+pub mod wrap;
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -7,7 +9,9 @@ use crate::config::{MatConfig, RenderError, RulerPlacement};
 use crate::geometry::GridLayout;
 use crate::palette::RgbaColor;
 
-const JETBRAINS_MONO_BYTES: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+pub use wrap::{wrap_date_tokens, DateTokenSpan};
+
+const JETBRAINS_MONO_BYTES: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
 
 const RULER_STEPS: [u32; 6] = [1, 2, 5, 10, 20, 50];
 
@@ -35,8 +39,8 @@ impl GlyphCache {
         })
     }
 
-    fn glyph(&mut self, ch: char, size_px: f32) -> &CachedGlyph {
-        let key_size = (size_px.clamp(6.0, 96.0) * 100.0).round() as u32;
+    fn glyph_with_max(&mut self, ch: char, size_px: f32, min_px: f32, max_px: f32) -> &CachedGlyph {
+        let key_size = (size_px.clamp(min_px, max_px) * 100.0).round() as u32;
         self.glyphs.entry((ch, key_size)).or_insert_with(|| {
             let scale = PxScale::from(key_size as f32 / 100.0);
             let scaled = self.font.as_scaled(scale);
@@ -76,7 +80,11 @@ impl GlyphCache {
         })
     }
 
-    /// Measures horizontal advance width of `text` at `size_px`.
+    fn glyph(&mut self, ch: char, size_px: f32) -> &CachedGlyph {
+        self.glyph_with_max(ch, size_px, 6.0, 96.0)
+    }
+
+    /// Measures horizontal advance width of `text` at `size_px` (Cutting Mat range `6..=96 px`).
     pub fn measure_width(&mut self, text: &str, size_px: f32) -> f32 {
         let mut width = 0.0f32;
         for ch in text.chars() {
@@ -85,7 +93,16 @@ impl GlyphCache {
         width
     }
 
-    /// Draws `text` with its baseline starting at `(origin_x, baseline_y)`.
+    /// Measures horizontal advance width of `text` at `size_px` (Swiss display range `8..=420 px`).
+    pub fn measure_width_display(&mut self, text: &str, size_px: f32) -> f32 {
+        let mut width = 0.0f32;
+        for ch in text.chars() {
+            width += self.glyph_with_max(ch, size_px, 8.0, 420.0).advance;
+        }
+        width
+    }
+
+    /// Draws `text` with its baseline starting at `(origin_x, baseline_y)` (`6..=96 px`).
     #[allow(clippy::too_many_arguments)]
     pub fn draw_text(
         &mut self,
@@ -98,10 +115,47 @@ impl GlyphCache {
         size_px: f32,
         color: RgbaColor,
     ) {
+        self.draw_text_with_range(
+            pixels, canvas_w, canvas_h, text, origin_x, baseline_y, size_px, 6.0, 96.0, color,
+        );
+    }
+
+    /// Draws display typography clamped strictly to `8.0..=420.0 px` for glyph-cache DoS safety.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_text_display(
+        &mut self,
+        pixels: &mut [u8],
+        canvas_w: usize,
+        canvas_h: usize,
+        text: &str,
+        origin_x: f32,
+        baseline_y: f32,
+        size_px: f32,
+        color: RgbaColor,
+    ) {
+        self.draw_text_with_range(
+            pixels, canvas_w, canvas_h, text, origin_x, baseline_y, size_px, 8.0, 420.0, color,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_with_range(
+        &mut self,
+        pixels: &mut [u8],
+        canvas_w: usize,
+        canvas_h: usize,
+        text: &str,
+        origin_x: f32,
+        baseline_y: f32,
+        size_px: f32,
+        min_px: f32,
+        max_px: f32,
+        color: RgbaColor,
+    ) {
         let mut pen_x = origin_x;
         let base_y = baseline_y.round() as i32;
         for ch in text.chars() {
-            let g = self.glyph(ch, size_px);
+            let g = self.glyph_with_max(ch, size_px, min_px, max_px);
             let gx0 = pen_x.round() as i32 + g.left;
             let gy0 = base_y + g.top;
             let w = g.width;
@@ -166,6 +220,22 @@ pub fn render_labels_and_stamp(
     config: &MatConfig,
     text_color: RgbaColor,
 ) -> Result<(), RenderError> {
+    render_labels_and_stamp_scaled(pixels, width, height, layout, config, text_color, 1.0)
+}
+
+/// Renders edge ruler numeric indices and optional corner stamp scaled by `ui_scale`.
+///
+/// When `ui_scale <= 1.0001`, executes the exact baseline pixel layout so default renders
+/// remain bit-identical to pinned golden hashes.
+pub(crate) fn render_labels_and_stamp_scaled(
+    pixels: &mut [u8],
+    width: usize,
+    height: usize,
+    layout: &GridLayout,
+    config: &MatConfig,
+    text_color: RgbaColor,
+    ui_scale: f32,
+) -> Result<(), RenderError> {
     let has_rulers = config.ruler_placement != RulerPlacement::None;
     let has_stamp = config.corner_stamp.is_some();
     if !has_rulers && !has_stamp {
@@ -174,12 +244,29 @@ pub fn render_labels_and_stamp(
 
     let mut cache = GlyphCache::new()?;
     let label_color = RgbaColor::new(text_color.r, text_color.g, text_color.b, 220);
+    let scaled = ui_scale > 1.0001;
 
-    if has_rulers && layout.margin_top >= 18 && layout.margin_left >= 20 {
-        let font_px = 11.0f32;
+    let min_margin_y = if scaled {
+        (16.0 * ui_scale).round() as u32
+    } else {
+        18
+    };
+    let min_margin_x = if scaled {
+        (18.0 * ui_scale).round() as u32
+    } else {
+        20
+    };
+
+    if has_rulers && layout.margin_top >= min_margin_y && layout.margin_left >= min_margin_x {
+        let font_px = if scaled {
+            (10.5 * ui_scale).clamp(11.0, 38.0)
+        } else {
+            11.0
+        };
         let max_col_label = format!("{}", layout.cols);
-        let min_x_spacing = (cache.measure_width(&max_col_label, font_px) + 12.0) as f64;
-        let min_y_spacing = (font_px + 10.0) as f64;
+        let min_x_spacing = (cache.measure_width(&max_col_label, font_px)
+            + if scaled { 10.0 * ui_scale } else { 12.0 }) as f64;
+        let min_y_spacing = (font_px + if scaled { 8.0 * ui_scale } else { 10.0 }) as f64;
 
         let step_x = pick_ruler_step(layout.cell_px_x_f64, min_x_spacing);
         let step_y = pick_ruler_step(layout.cell_px_y_f64, min_y_spacing);
@@ -189,6 +276,14 @@ pub fn render_labels_and_stamp(
         let gw = layout.grid_rect.width as f64;
         let gh = layout.grid_rect.height as f64;
 
+        let top_gap = if scaled { 8.0 * ui_scale } else { 11.0 };
+        let bot_gap = if scaled {
+            font_px + 6.0 * ui_scale
+        } else {
+            19.0
+        };
+        let side_gap = if scaled { 7.0 * ui_scale } else { 9.0 };
+
         // Horizontal rulers (top, and bottom for AllFour)
         let mut col = 0u32;
         while col <= layout.cols {
@@ -197,7 +292,7 @@ pub fn render_labels_and_stamp(
             let cx = (gx + col as f64 * layout.cell_px_x_f64).min(gx + gw);
             let tx = (cx as f32 - lw * 0.5).clamp(2.0, (width as f32 - lw - 2.0).max(2.0));
 
-            let top_y = (gy as f32 - 11.0).max(font_px + 2.0);
+            let top_y = (gy as f32 - top_gap).max(font_px + 2.0);
             cache.draw_text(
                 pixels,
                 width,
@@ -209,8 +304,10 @@ pub fn render_labels_and_stamp(
                 label_color,
             );
 
-            if config.ruler_placement == RulerPlacement::AllFour && layout.margin_bottom >= 18 {
-                let bot_y = ((gy + gh) as f32 + 19.0).min(height as f32 - 4.0);
+            if config.ruler_placement == RulerPlacement::AllFour
+                && layout.margin_bottom >= min_margin_y
+            {
+                let bot_y = ((gy + gh) as f32 + bot_gap).min(height as f32 - 4.0);
                 cache.draw_text(
                     pixels,
                     width,
@@ -234,7 +331,7 @@ pub fn render_labels_and_stamp(
             let base_y = (cy as f32 + font_px * 0.35)
                 .clamp(font_px + 2.0, (height as f32 - 4.0).max(font_px + 2.0));
 
-            let left_x = (gx as f32 - 9.0 - lw).max(2.0);
+            let left_x = (gx as f32 - side_gap - lw).max(2.0);
             cache.draw_text(
                 pixels,
                 width,
@@ -246,8 +343,10 @@ pub fn render_labels_and_stamp(
                 label_color,
             );
 
-            if config.ruler_placement == RulerPlacement::AllFour && layout.margin_right >= 20 {
-                let right_x = ((gx + gw) as f32 + 9.0).min((width as f32 - lw - 2.0).max(2.0));
+            if config.ruler_placement == RulerPlacement::AllFour
+                && layout.margin_right >= min_margin_x
+            {
+                let right_x = ((gx + gw) as f32 + side_gap).min((width as f32 - lw - 2.0).max(2.0));
                 cache.draw_text(
                     pixels,
                     width,
@@ -264,7 +363,11 @@ pub fn render_labels_and_stamp(
     }
 
     if let Some(stamp) = &config.corner_stamp {
-        let base_px = ((width.min(height) as f32) * 0.013).clamp(10.0, 16.0);
+        let base_px = if scaled {
+            ((width.min(height) as f32) * 0.016).clamp(10.0 * ui_scale, 15.0 * ui_scale)
+        } else {
+            ((width.min(height) as f32) * 0.013).clamp(10.0, 16.0)
+        };
         let max_w = (layout.grid_rect.width as f32 * 0.45).max(60.0);
         let raw_w = cache.measure_width(stamp, base_px);
         let font_px = if raw_w > max_w && raw_w > 0.0 {
@@ -273,8 +376,10 @@ pub fn render_labels_and_stamp(
             base_px
         };
         let actual_w = cache.measure_width(stamp, font_px);
-        let tx = (layout.grid_rect.x + layout.grid_rect.width) as f32 - actual_w - 14.0;
-        let ty = (layout.grid_rect.y + layout.grid_rect.height) as f32 - 12.0;
+        let pad_r = if scaled { 12.0 * ui_scale } else { 14.0 };
+        let pad_b = if scaled { 10.0 * ui_scale } else { 12.0 };
+        let tx = (layout.grid_rect.x + layout.grid_rect.width) as f32 - actual_w - pad_r;
+        let ty = (layout.grid_rect.y + layout.grid_rect.height) as f32 - pad_b;
         if tx >= layout.grid_rect.x as f32 + 4.0 && ty >= layout.grid_rect.y as f32 + font_px {
             let stamp_color = RgbaColor::new(text_color.r, text_color.g, text_color.b, 175);
             cache.draw_text(pixels, width, height, stamp, tx, ty, font_px, stamp_color);
