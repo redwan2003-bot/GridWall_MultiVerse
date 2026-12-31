@@ -13,7 +13,7 @@ let package = Package(
         )
     ],
     targets: [
-        // On macOS, run `.agents/skills/mobile-wallpaper-specialist/scripts/build_xcframework.sh`
+        // On macOS, run `scripts/build_xcframework.sh`
         // to produce `GridMatFFI.xcframework` and switch this target to link the XCFramework:
         //   .binaryTarget(name: "cuttingmat_ffiFFI", path: "GridMatFFI.xcframework")
         .systemLibrary(

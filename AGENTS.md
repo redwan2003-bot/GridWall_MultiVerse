@@ -22,13 +22,7 @@ These invariants apply to every file, crate, mobile shell, script, and agent tur
 - All geometry, textures, shadows, and typography are synthesized mathematically at runtime from original Rust code and SIL OFL 1.1 fonts (`JetBrains Mono`).
 - Dual-licensed `MIT OR Apache-2.0`.
 
-## Scoped Rules & Specialist Skills
+## Automation Scripts & Local Rules
 
-- Scoped rules live in `.agents/rules/` (`rust-core.md`, `display-sync.md`, `mobile-native.md`, `security-hardening.md`).
-- Modular specialist skills live in `.agents/skills/<name>/SKILL.md`:
-  - `render-engine-architect`
-  - `display-sync-engineer`
-  - `mobile-wallpaper-specialist`
-  - `security-auditor`
-  - `debug-forensics-qa`
-  - `release-packaging-ops`
+- Operational verification and packaging scripts live in `scripts/` (`run_sec_audit.sh`, `golden_diff.py`, `chaos_edid.py`, `verify_calendar_dates.py`, `package_all.sh`, `build_xcframework.sh`).
+- Local-only workspace rules and specialist skills are gitignored under `.agents/` (not published to GitHub).

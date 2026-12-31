@@ -38,7 +38,7 @@ For each profile, `golden_suite.rs` asserts:
 Verify against the committed golden manifest:
 
 ```bash
-python3 .agents/skills/debug-forensics-qa/scripts/golden_diff.py --verify
+python3 scripts/golden_diff.py --verify
 ```
 
 Or run the Rust integration test directly:

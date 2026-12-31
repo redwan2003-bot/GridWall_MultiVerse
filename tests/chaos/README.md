@@ -26,12 +26,12 @@ Notes:
 
 ## CLI EDID & Diagnostics Script (`chaos_edid.py`)
 
-Located at `.agents/skills/debug-forensics-qa/scripts/chaos_edid.py`, it invokes `cargo run --release -p cuttingmat-cli` across malformed EDID sizes (`0×0`, `65535×65535`, `160×90`, `-100×300`) in `--physical-1to1` mode and validates `gridmat diag --export` produces sanitized JSON capped at 50 events.
+Located at `scripts/chaos_edid.py`, it invokes `cargo run --release -p cuttingmat-cli` across malformed EDID sizes (`0×0`, `65535×65535`, `160×90`, `-100×300`) in `--physical-1to1` mode and validates `gridmat diag --export` produces sanitized JSON capped at 50 events.
 
 ### Running `chaos_edid.py`
 
 ```bash
-python3 .agents/skills/debug-forensics-qa/scripts/chaos_edid.py
+python3 scripts/chaos_edid.py
 ```
 
 ## Verification Checks

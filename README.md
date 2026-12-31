@@ -69,7 +69,10 @@ mobile/android/             # Zero-loop Kotlin WallpaperService + Jetpack Compos
 mobile/ios/                 # SwiftUI configurator + AppIntents Shortcuts bridge
 tests/golden/               # 12 canonical aspect-ratio manifest & docs
 tests/chaos/                # Fault-injection & display-storm documentation
-.agents/                    # Antigravity scoped rules & 6 specialist skill bundles
+scripts/                    # Security audit, golden-image, chaos, calendar & packaging scripts
+packaging/                  # Native Windows (.wxs/.cs), macOS (.dmg/.pkg), Linux (AppImage), iOS (.ipa)
+releases/                   # Ready-to-install packages & SHA256SUMS.txt
+store/                      # Google Play Store & Apple App Store launch kits & graphics
 ```
 
 ---
@@ -125,7 +128,7 @@ Release artifacts produced by `.github/workflows/release.yml` include Windows `.
 
 - **Android (`mobile/android`):** Strictly zero-loop `WallpaperService.Engine` with `DisplayManager.DisplayListener` foldable switching, direct RGBA8888 `Bitmap` copy to `lockHardwareCanvas()`, and zero dangerous permissions (`INTERNET`, storage, location absent).
 - **iOS (`mobile/ios`):** SwiftUI configurator + `@available(iOS 17.0, *) RenderCuttingMatIntent` (`AppIntent` + `AppShortcutsProvider`) returning PNG `IntentFile` for Apple Shortcuts `Set Wallpaper Photo` automations, paired with a guided 30-second setup wizard.
-- Regenerate UniFFI bindings via `bash .agents/skills/mobile-wallpaper-specialist/scripts/build_xcframework.sh`.
+- Regenerate UniFFI bindings via `bash scripts/build_xcframework.sh`.
 
 ---
 
@@ -135,11 +138,11 @@ Release artifacts produced by `.github/workflows/release.yml` include Windows `.
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                                       # 101 passed, 0 failed (1 ignored bench)
-python3 .agents/skills/swiss-calendar-designer/scripts/verify_calendar_dates.py
-python3 .agents/skills/debug-forensics-qa/scripts/golden_diff.py --verify
-python3 .agents/skills/debug-forensics-qa/scripts/chaos_edid.py
-bash .agents/skills/security-auditor/scripts/run_sec_audit.sh # 10/10 STRIDE checks
-bash .agents/skills/release-packaging-ops/scripts/package_all.sh
+python3 scripts/verify_calendar_dates.py
+python3 scripts/golden_diff.py --verify
+python3 scripts/chaos_edid.py
+bash scripts/run_sec_audit.sh # 10/10 STRIDE checks
+bash scripts/package_all.sh
 ```
 
 ## License

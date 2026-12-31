@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.isFile) {
+        f.inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -21,13 +30,17 @@ android {
     }
 
     signingConfigs {
-        val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+        val keystorePath = keystoreProps.getProperty("storeFile")
+            ?: System.getenv("ANDROID_KEYSTORE_PATH")
         if (!keystorePath.isNullOrBlank() && file(keystorePath).isFile) {
             create("release") {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: ""
+                storePassword = keystoreProps.getProperty("storePassword")
+                    ?: System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                    ?: System.getenv("ANDROID_KEY_ALIAS") ?: ""
+                keyPassword = keystoreProps.getProperty("keyPassword")
+                    ?: System.getenv("ANDROID_KEY_PASSWORD") ?: ""
                 enableV1Signing = false
                 enableV2Signing = true
                 enableV3Signing = true
@@ -40,6 +53,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.findByName("release")
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -47,6 +63,12 @@ android {
         }
         debug {
             isMinifyEnabled = false
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
         }
     }
 
@@ -71,7 +93,7 @@ android {
 }
 
 dependencies {
-    implementation("net.java.dev.jna:jna:5.15.0@aar")
+    implementation("net.java.dev.jna:jna:5.17.0@aar")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)

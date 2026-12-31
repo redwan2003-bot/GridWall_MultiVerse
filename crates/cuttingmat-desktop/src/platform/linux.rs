@@ -782,10 +782,11 @@ pub mod native {
                 use std::io::{BufRead, BufReader};
                 let reader = BufReader::new(stdout);
                 for line in reader.lines().map_while(Result::ok) {
-                    if line.contains("PrepareForSleep") && line.contains("false") {
-                        if tx.send(DisplayEvent::WakeFromSleep).is_err() {
-                            break;
-                        }
+                    if line.contains("PrepareForSleep")
+                        && line.contains("false")
+                        && tx.send(DisplayEvent::WakeFromSleep).is_err()
+                    {
+                        break;
                     }
                 }
                 let _ = child.wait();

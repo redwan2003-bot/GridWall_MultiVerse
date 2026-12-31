@@ -46,7 +46,7 @@ GridMat makes **zero outbound network requests** at runtime on any platform:
 
 ```bash
 sha256sum -c SHA256SUMS
-bash .agents/skills/security-auditor/scripts/run_sec_audit.sh
+bash scripts/run_sec_audit.sh
 cargo test -p cuttingmat-core --test security_fuzz
 cargo test -p cuttingmat-desktop --test chaos_suite
 ```

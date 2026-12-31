@@ -307,17 +307,24 @@ pub mod native {
         let Ok(cstr) = CString::new(text) else {
             return std::ptr::null_mut();
         };
-        let cls = objc_getClass(b"NSString\0".as_ptr().cast());
-        if cls.is_null() {
-            return std::ptr::null_mut();
+        // SAFETY: Caller invokes on a thread with an active autorelease pool; null checks guard
+        // class/selector resolution before calling `+[NSString stringWithUTF8String:]`.
+        unsafe {
+            let cls = objc_getClass(b"NSString\0".as_ptr().cast());
+            if cls.is_null() {
+                return std::ptr::null_mut();
+            }
+            let msg_cstr: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *const c_char,
+            ) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
+            msg_cstr(
+                cls,
+                sel_registerName(b"stringWithUTF8String:\0".as_ptr().cast()),
+                cstr.as_ptr(),
+            )
         }
-        let msg_cstr: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
-            std::mem::transmute(objc_msgSend as *const ());
-        msg_cstr(
-            cls,
-            sel_registerName(b"stringWithUTF8String:\0".as_ptr().cast()),
-            cstr.as_ptr(),
-        )
     }
 
     unsafe fn add_observer(
@@ -329,26 +336,30 @@ pub mod native {
         if center.is_null() || observer.is_null() {
             return;
         }
-        let name_obj = ns_string(notification_name);
-        if name_obj.is_null() {
-            return;
+        // SAFETY: `center` and `observer` are non-null AppKit/Objective-C objects, and
+        // `selector` matches the `v@:@` signature registered on `GridMatNotificationObserver`.
+        unsafe {
+            let name_obj = ns_string(notification_name);
+            if name_obj.is_null() {
+                return;
+            }
+            let msg_add: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+            ) = std::mem::transmute(objc_msgSend as *const ());
+            msg_add(
+                center,
+                sel_registerName(b"addObserver:selector:name:object:\0".as_ptr().cast()),
+                observer,
+                selector,
+                name_obj,
+                std::ptr::null_mut(),
+            );
         }
-        let msg_add: unsafe extern "C" fn(
-            *mut c_void,
-            *mut c_void,
-            *mut c_void,
-            *mut c_void,
-            *mut c_void,
-            *mut c_void,
-        ) = std::mem::transmute(objc_msgSend as *const ());
-        msg_add(
-            center,
-            sel_registerName(b"addObserver:selector:name:object:\0".as_ptr().cast()),
-            observer,
-            selector,
-            name_obj,
-            std::ptr::null_mut(),
-        );
     }
 
     fn register_appkit_observers() {
@@ -704,51 +715,58 @@ pub mod native {
     }
 
     unsafe fn find_nsscreen_for_display_id(display_id: CGDirectDisplayID) -> *mut c_void {
-        let ns_screen = objc_getClass(b"NSScreen\0".as_ptr().cast());
-        if ns_screen.is_null() {
-            return std::ptr::null_mut();
-        }
-        let msg_ptr: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
-            std::mem::transmute(objc_msgSend as *const ());
-        let msg_usize: unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize =
-            std::mem::transmute(objc_msgSend as *const ());
-        let msg_idx: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
-            std::mem::transmute(objc_msgSend as *const ());
-        let msg_ptr1: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void =
-            std::mem::transmute(objc_msgSend as *const ());
-        let msg_u32: unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32 =
-            std::mem::transmute(objc_msgSend as *const ());
-
-        let screens = msg_ptr(ns_screen, sel_registerName(b"screens\0".as_ptr().cast()));
-        if screens.is_null() {
-            return std::ptr::null_mut();
-        }
-        let count = msg_usize(screens, sel_registerName(b"count\0".as_ptr().cast()));
-        let key_num = ns_string("NSScreenNumber");
-        let sel_obj_at = sel_registerName(b"objectAtIndex:\0".as_ptr().cast());
-        let sel_desc = sel_registerName(b"deviceDescription\0".as_ptr().cast());
-        let sel_for_key = sel_registerName(b"objectForKey:\0".as_ptr().cast());
-        let sel_uint = sel_registerName(b"unsignedIntValue\0".as_ptr().cast());
-
-        for i in 0..count {
-            let screen = msg_idx(screens, sel_obj_at, i);
-            if screen.is_null() {
-                continue;
+        // SAFETY: Runs under an active autorelease pool; every Objective-C class, array,
+        // screen, and dictionary return pointer is null-checked before dereferencing.
+        unsafe {
+            let ns_screen = objc_getClass(b"NSScreen\0".as_ptr().cast());
+            if ns_screen.is_null() {
+                return std::ptr::null_mut();
             }
-            if !key_num.is_null() {
-                let desc = msg_ptr(screen, sel_desc);
-                if !desc.is_null() {
-                    let num_obj = msg_ptr1(desc, sel_for_key, key_num);
-                    if !num_obj.is_null() && msg_u32(num_obj, sel_uint) == display_id {
-                        return screen;
+            let msg_ptr: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_usize: unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_idx: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_ptr1: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+            ) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
+            let msg_u32: unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32 =
+                std::mem::transmute(objc_msgSend as *const ());
+
+            let screens = msg_ptr(ns_screen, sel_registerName(b"screens\0".as_ptr().cast()));
+            if screens.is_null() {
+                return std::ptr::null_mut();
+            }
+            let count = msg_usize(screens, sel_registerName(b"count\0".as_ptr().cast()));
+            let key_num = ns_string("NSScreenNumber");
+            let sel_obj_at = sel_registerName(b"objectAtIndex:\0".as_ptr().cast());
+            let sel_desc = sel_registerName(b"deviceDescription\0".as_ptr().cast());
+            let sel_for_key = sel_registerName(b"objectForKey:\0".as_ptr().cast());
+            let sel_uint = sel_registerName(b"unsignedIntValue\0".as_ptr().cast());
+
+            for i in 0..count {
+                let screen = msg_idx(screens, sel_obj_at, i);
+                if screen.is_null() {
+                    continue;
+                }
+                if !key_num.is_null() {
+                    let desc = msg_ptr(screen, sel_desc);
+                    if !desc.is_null() {
+                        let num_obj = msg_ptr1(desc, sel_for_key, key_num);
+                        if !num_obj.is_null() && msg_u32(num_obj, sel_uint) == display_id {
+                            return screen;
+                        }
                     }
                 }
             }
-        }
-        if count > 0 {
-            msg_idx(screens, sel_obj_at, 0)
-        } else {
-            std::ptr::null_mut()
+            if count > 0 {
+                msg_idx(screens, sel_obj_at, 0)
+            } else {
+                std::ptr::null_mut()
+            }
         }
     }
 

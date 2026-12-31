@@ -16,3 +16,7 @@ mobile/ios/DerivedData
 __pycache__/
 *.pyc
 *.cdx.json
+/.agents/
+mobile/android/keystore.properties
+*.jks
+*.keystore

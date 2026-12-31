@@ -32,15 +32,15 @@ jobs:
       - name: Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Install cargo-audit and cargo-deny
-        run: |
-          cargo install --locked cargo-audit
-          cargo install --locked cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
       - name: Security advisory audit
         run: cargo audit
       - name: License & offline-first policy check
         run: cargo deny check
       - name: Run repository security audit script
-        run: bash .agents/skills/security-auditor/scripts/run_sec_audit.sh
+        run: bash scripts/run_sec_audit.sh
 
   test:
     name: Test (${{ matrix.os }})
@@ -69,7 +69,7 @@ jobs:
         run: cargo run --release -p cuttingmat-cli -- bench --assert-budgets
       - name: Verify 12 canonical golden profiles (Linux)
         if: runner.os == 'Linux'
-        run: python3 .agents/skills/debug-forensics-qa/scripts/golden_diff.py --verify
+        run: python3 scripts/golden_diff.py --verify
       - name: Cross-verify perpetual calendar math 2020-2040 (Linux)
         if: runner.os == 'Linux'
-        run: python3 .agents/skills/swiss-calendar-designer/scripts/verify_calendar_dates.py
+        run: python3 scripts/verify_calendar_dates.py

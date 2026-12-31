@@ -25,19 +25,19 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run --release -p cuttingmat-cli -- bench --assert-budgets
-python3 .agents/skills/debug-forensics-qa/scripts/golden_diff.py --verify
-python3 .agents/skills/debug-forensics-qa/scripts/chaos_edid.py
-bash .agents/skills/security-auditor/scripts/run_sec_audit.sh
+python3 scripts/golden_diff.py --verify
+python3 scripts/chaos_edid.py
+bash scripts/run_sec_audit.sh
 ```
 
 If an intentional rendering change updates pixel output hashes across the 12 canonical aspect ratios, regenerate `tests/golden/manifest.json` with `UPDATE_GOLDEN=1 cargo test -p cuttingmat-core --test golden_suite` and explain the visual change in your PR description.
 
-## 4. Scoped Agent Rules & Specialist Skills
+## 4. Packaging & Verification Scripts
 
-Contributors using Antigravity can consult the repository's rules in `.agents/rules/` and specialist runbooks in `.agents/skills/`:
-- `render-engine-architect`
-- `display-sync-engineer`
-- `mobile-wallpaper-specialist`
-- `security-auditor`
-- `debug-forensics-qa`
-- `release-packaging-ops`
+Repository automation scripts live in `scripts/`:
+- `scripts/run_sec_audit.sh` — 10-check STRIDE security audit
+- `scripts/golden_diff.py` — 12 canonical aspect-ratio golden-image suite
+- `scripts/chaos_edid.py` — malformed EDID & diagnostics chaos suite
+- `scripts/verify_calendar_dates.py` — perpetual calendar verification (2020–2040)
+- `scripts/package_all.sh` — stripped release binaries, SBOM & SHA-256 sums
+- `scripts/build_xcframework.sh` — UniFFI bindings & Apple XCFramework builder

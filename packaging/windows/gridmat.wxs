@@ -8,6 +8,8 @@
       Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <Icon Id="GridMatIcon" SourceFile="packaging\windows\gridmat.ico" />
+    <Property Id="ARPPRODUCTICON" Value="GridMatIcon" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="GridMat">
@@ -34,6 +36,7 @@
               Description="Open GridMat procedural cutting-mat settings and calibration"
               Target="[#GridMatDesktopExe]"
               Arguments="--settings"
+              Icon="GridMatIcon"
               WorkingDirectory="INSTALLFOLDER" />
           <Shortcut
               Id="GridMatDaemonShortcut"
@@ -41,6 +44,7 @@
               Description="Start the event-driven GridMat display-sync daemon"
               Target="[#GridMatDesktopExe]"
               Arguments="--daemon"
+              Icon="GridMatIcon"
               WorkingDirectory="INSTALLFOLDER" />
           <RemoveFolder Id="CleanUpStartMenuFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
           <RegistryValue
