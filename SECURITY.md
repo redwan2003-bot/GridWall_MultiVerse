@@ -36,10 +36,11 @@ GridMat makes **zero outbound network requests** at runtime on any platform:
 
 ### Scoped Non-Vulnerability Maintenance Notices
 
-`deny.toml` keeps all security vulnerability, unsoundness, yanked-crate, license, source, and HTTP-client crate checks strictly set to `deny`. Only four non-CVE `unmaintained`/crate-consolidation notices are explicitly ignored with justification (no blanket `unmaintained = "allow"`):
+`deny.toml` keeps all security vulnerability, unsoundness, yanked-crate, license, source, and HTTP-client crate checks strictly set to `deny`. Only five non-CVE `unmaintained`/crate-consolidation notices are explicitly ignored with justification (no blanket `unmaintained = "allow"`):
 
 - **`RUSTSEC-2026-0192` (`ttf-parser 0.25.1` via `ab_glyph 0.2.33`):** `cuttingmat-core` parses solely the compile-time embedded SIL OFL `JetBrainsMono-Regular.ttf` asset with zero external font file loading. Re-evaluate when `ab_glyph` migrates off `ttf-parser 0.25` without breaking the 12 pinned golden `pixel_hash` baselines.
 - **`RUSTSEC-2026-0370` (`zvariant 5.15.2`), `RUSTSEC-2026-0371` (`zbus_names 4.3.5`), `RUSTSEC-2026-0372` (`zvariant_derive 5.15.1`) (via Linux `tray-icon 0.29` → `ksni 0.3` → `zbus 5.19`):** Upstream crate-consolidation notices into `zbus 6.0` (no CVEs). Retained over GTK3/`libappindicator` to preserve the `< 20 MiB` resident daemon RSS budget until `tray-icon` cuts a `ksni 0.4` / `zbus 6.0` release.
+- **`RUSTSEC-2026-0374` (`basic-toml 0.1.10` via `cuttingmat-ffi` feature `cli` → `uniffi/cli` → `uniffi_bindgen` → `askama 0.16` → `askama_derive`):** Unmaintained notice only (no CVE, no fixed upgrade). Compile-time proc-macro dependency used only by the optional `uniffi-bindgen` CLI generator (never shipped in desktop or mobile runtime binaries).
 
 ## Verifying Release Artifacts
 

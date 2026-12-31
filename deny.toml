@@ -1,7 +1,7 @@
 # cargo-deny policy for GridMat (compatible with cargo-deny 0.22+)
 
 [graph]
-all-features = false
+all-features = true
 no-default-features = false
 
 [advisories]
@@ -12,6 +12,7 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant 5.15.2 (via Linux tray-icon 0.29 -> ksni 0.3 -> zbus 5.19): crate-consolidation notice into zbus 6.0 (no CVE); retained over GTK3/libappindicator to preserve < 20 MiB daemon RSS until tray-icon updates." },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names 4.3.5 (via Linux tray-icon 0.29 -> ksni 0.3 -> zbus 5.19): crate-consolidation notice into zbus 6.0 (no CVE); retained until tray-icon updates." },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5.15.1 (via Linux tray-icon 0.29 -> ksni 0.3 -> zbus 5.19): crate-consolidation notice into zbus 6.0 (no CVE); retained until tray-icon updates." },
+    { id = "RUSTSEC-2026-0374", reason = "basic-toml 0.1.10 (via cuttingmat-ffi feature cli -> uniffi/cli -> uniffi_bindgen -> askama 0.16 -> askama_derive): unmaintained notice only (no CVE); compile-time proc-macro dependency used only by uniffi-bindgen, never shipped in runtime binaries." },
 ]
 
 [licenses]
