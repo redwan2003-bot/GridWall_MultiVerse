@@ -29,11 +29,32 @@ pub fn query_local_tz_offset_minutes() -> i32 {
     }
 }
 
-/// Signals any running resident daemon process to reload `config.toml` immediately.
+/// Queries the active OS dark-mode preference across Windows, macOS, and Linux.
+pub fn query_os_dark_mode() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        windows::native::query_windows_dark_mode()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::native::query_macos_dark_mode()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::query_linux_dark_mode()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        true
+    }
+}
+
+/// Signals any running resident daemon process to reload `config.toml` immediately,
+/// starting the headless daemon automatically on Windows when none is running.
 pub fn notify_daemon_config_reload() {
     #[cfg(target_os = "windows")]
     {
-        windows::native::broadcast_windows_config_reload();
+        windows::native::ensure_windows_daemon_or_reload();
     }
 }
 

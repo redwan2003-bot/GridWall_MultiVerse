@@ -7,10 +7,11 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
-use cuttingmat_core::MatConfig;
 use thiserror::Error;
 
-use crate::cache::{resolve_private_cache_dir, resolve_private_config_path, CacheError};
+use crate::cache::{
+    load_or_init_desktop_config, resolve_private_cache_dir, resolve_private_config_path, CacheError,
+};
 use crate::sync_engine::{DisplayEvent, SyncEngine, SyncEngineConfig};
 use crate::telemetry::{init_tracing_subscriber, redact_pii, TelemetryRecorder};
 
@@ -169,7 +170,7 @@ pub fn run_daemon() -> Result<(), DaemonError> {
         }
     };
 
-    let (config, recovery_warning) = MatConfig::load_or_recover_config(&config_path);
+    let (config, recovery_warning) = load_or_init_desktop_config(&config_path);
     if let Some(warn) = recovery_warning {
         tracing::warn!(warning = %redact_pii(&warn), "config recovered with defaults");
     }
@@ -290,9 +291,14 @@ pub fn run_daemon() -> Result<(), DaemonError> {
     #[cfg(target_os = "windows")]
     {
         use crate::platform::windows::native::{
-            query_windows_dark_mode, spawn_windows_listener, WindowsDisplayProvider,
-            WindowsWallpaperApplier,
+            broadcast_windows_config_reload, is_windows_daemon_running, query_windows_dark_mode,
+            spawn_windows_listener, WindowsDisplayProvider, WindowsWallpaperApplier,
         };
+
+        if is_windows_daemon_running() {
+            broadcast_windows_config_reload();
+            return Ok(());
+        }
 
         let tray_tx = tx.clone();
         let _listener_guard =

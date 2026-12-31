@@ -513,6 +513,29 @@ fn reject_symlink_target(target: &Path) -> Result<(), CacheError> {
     }
 }
 
+/// Loads `config_path`, or initializes it on first run with the README Hero Showcase preset
+/// (`SwissCalendar`, `Style1GeometricCrop`, `SwissVermilion`, `DiagonalDappled`, `Dark`).
+pub fn load_or_init_desktop_config(config_path: &Path) -> (MatConfig, Option<String>) {
+    if !config_path.exists() {
+        let mut cfg = MatConfig {
+            app_mode: cuttingmat_core::AppMode::SwissCalendar,
+            visual_mode: cuttingmat_core::VisualMode::FullShadow,
+            shadow_profile: cuttingmat_core::ShadowProfile::DiagonalDappled,
+            palette: cuttingmat_core::PaletteId::SwissVermilion,
+            dark_palette: cuttingmat_core::PaletteId::SwissVermilion,
+            light_palette: cuttingmat_core::PaletteId::SwissVermilion,
+            theme_mode: cuttingmat_core::ThemeMode::Dark,
+            ..MatConfig::default()
+        };
+        cfg.calendar.style = cuttingmat_core::CalendarStyle::Style1GeometricCrop;
+        cfg.calendar.show_today_highlight = true;
+        cfg.calendar.auto_tz = true;
+        let _ = save_config_atomic(config_path, &cfg);
+        return (cfg, None);
+    }
+    MatConfig::load_or_recover_config(config_path)
+}
+
 fn sync_parent_dir(dir: &Path) {
     if let Ok(file) = File::open(dir) {
         let _ = file.sync_all();

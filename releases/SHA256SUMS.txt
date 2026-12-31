@@ -1,4 +1,4 @@
-b09fa290da242024c31b04afd246d71eeddab6ce8c8b2dc9a03ffd8023e64421  windows/GridMat-Setup-0.1.0-x86_64.exe
-08f6e1a0aa24632e2d54df88014d750033f86078be5b5dc6b81ddfb0e795448c  windows/GridMat-0.1.0-x86_64.msi
+9cefd49966719bfe88d82ff3b09c36031f51f299209b233e850c7ac6c1dd2f9e  windows/GridMat-Setup-0.1.0-x86_64.exe
+db07ce7a1f72c49ae7ddde078d6698ddf70fce18630b0e5232fef3e25d947f3f  windows/GridMat-0.1.0-x86_64.msi
 16247d490b84188f546bfcc534fea971650f165bb0bb08ef53a29250c44e8d72  android/GridMat-0.1.0-universal.apk
 f0ab07e3bbbcde75397406544c60ec1cfa059c4f3a615df4d5a8d828fe6edbad  android/GridMat-0.1.0-playstore.aab

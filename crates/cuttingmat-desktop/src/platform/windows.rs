@@ -434,6 +434,7 @@ pub mod native {
         fn TranslateMessage(msg: *const Msg) -> i32;
         fn DispatchMessageW(msg: *const Msg) -> isize;
         fn RegisterWindowMessageW(name: *const u16) -> u32;
+        fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> isize;
         fn GetSystemMetrics(index: i32) -> i32;
         fn GetDC(hwnd: isize) -> isize;
         fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
@@ -585,6 +586,32 @@ pub mod native {
     static HUD_CLASS_INIT: Once = Once::new();
     static HUD_GEN: AtomicU64 = AtomicU64::new(0);
     static COM_NEEDS_REINIT: AtomicBool = AtomicBool::new(false);
+
+    /// Returns whether a resident Windows daemon (`GridMatMsgWnd`) is currently active.
+    pub fn is_windows_daemon_running() -> bool {
+        let class_name = utf16_nul("GridMatMsgWnd");
+        // SAFETY: `class_name` is a valid NUL-terminated UTF-16 string and `lp_window_name` is null.
+        unsafe { FindWindowW(class_name.as_ptr(), ptr::null()) != 0 }
+    }
+
+    /// Broadcasts reload to the running daemon, or spawns `--daemon` headless if absent.
+    pub fn ensure_windows_daemon_or_reload() {
+        if is_windows_daemon_running() {
+            broadcast_windows_config_reload();
+            return;
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = std::process::Command::new(exe)
+                .arg("--daemon")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+    }
 
     /// Broadcasts `"GridMatConfigReloaded"` to running daemon windows without blocking.
     pub fn broadcast_windows_config_reload() {

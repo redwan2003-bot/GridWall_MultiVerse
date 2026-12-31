@@ -233,6 +233,15 @@ namespace GridMatSetup
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = desktopExe,
+                    Arguments = "--daemon",
+                    WorkingDirectory = fullDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                System.Threading.Thread.Sleep(350);
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = desktopExe,
                     Arguments = "--settings",
                     WorkingDirectory = fullDir,
                     UseShellExecute = true

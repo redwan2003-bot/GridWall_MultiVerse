@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 //! GridMat desktop entrypoint dispatching cleanly between resident `--daemon`
 //! and on-demand `--settings` processes.
 
