@@ -99,6 +99,68 @@ pub fn trigger_desktop_glass_hud(info: &cuttingmat_core::GlassHudInfo) {
     }
 }
 
+/// Queries the active primary display geometry for UI metrics and calibration inspection.
+///
+/// Falls back to a `1920x1080` descriptor when no display server is attached.
+pub fn query_primary_display_geometry() -> cuttingmat_core::DisplayGeometry {
+    let fallback = || cuttingmat_core::DisplayGeometry::new("primary", 1920, 1080);
+
+    #[cfg(target_os = "windows")]
+    {
+        windows::native::enumerate_windows_displays()
+            .ok()
+            .and_then(|mut displays| {
+                if displays.is_empty() {
+                    None
+                } else {
+                    Some(displays.swap_remove(0))
+                }
+            })
+            .unwrap_or_else(fallback)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::native::enumerate_macos_displays()
+            .ok()
+            .and_then(|mut displays| {
+                if displays.is_empty() {
+                    None
+                } else {
+                    Some(displays.swap_remove(0))
+                }
+            })
+            .unwrap_or_else(fallback)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let prefer_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        let displays = if prefer_wayland {
+            linux::native::enumerate_wayland_displays()
+                .ok()
+                .filter(|d| !d.is_empty())
+                .or_else(|| linux::native::enumerate_x11_displays().ok())
+        } else {
+            linux::native::enumerate_x11_displays()
+                .ok()
+                .filter(|d| !d.is_empty())
+                .or_else(|| linux::native::enumerate_wayland_displays().ok())
+        };
+        displays
+            .and_then(|mut list| {
+                if list.is_empty() {
+                    None
+                } else {
+                    Some(list.swap_remove(0))
+                }
+            })
+            .unwrap_or_else(fallback)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        fallback()
+    }
+}
+
 /// Validates an OS monitor identifier before passing it to any external setter or map key.
 ///
 /// Permits only `[A-Za-z0-9._:-]+` with length `1..=64` and rejects leading `-` (flag injection).

@@ -34,6 +34,7 @@ All images below are **real lossless renders** produced directly by `target/rele
   - *Pixel-Perfect Symmetric* (default): exact `floor(x) + 0.5` hairline snapping, equal outer margins within `≤ 1 px`, zero subpixel blur at `100% / 125% / 150% / 175% / 200%` scaling.
   - *True 1:1 Physical Scale*: queries EDID physical dimensions with strict sanity guards (`40..=600 PPI`, `≤ 25%` aspect divergence) and ISO/IEC 7810 ID-1 credit-card calibration fallback (`85.60 × 53.98 mm`).
 - **OS Safe-Area & OLED Safety:** Respects Windows taskbar, macOS Menu Bar/Dock/Notch, Linux `_NET_WORKAREA`, Android system bars/cutouts, and iOS Lock Screen clock/Dynamic Island; Lissajous OLED pixel-shift protection (`±2..=±6 px`), automatically paused under `reduced_motion` or Low Power Mode.
+- **Desktop Settings & 1:1 Calibration Instrument (`--settings`):** Minimal matte-graphite two-column native `eframe`/`egui` configurator (`Theme | Layout | Grid | Calibrate`) with solid color swatches, embedded `JetBrains Mono` readouts, frameless live preview (`Fit | 100% | Shadow`), and an interactive ISO/IEC 7810 ID-1 (`85.60 × 53.98 mm`) drafting calibration outline with dual `cm`/`in` scale bar over the dimmed live wallpaper.
 - **Unbreakable Auto-Display & Midnight Sync:** Event-driven OS listeners (zero polling) including midnight rollover, sleep/wake, timezone changes, and live `%APPDATA%\GridMat` config watching; `250 ms` trailing debounce coalescing; `blake3` state short-circuiting; atomic `tempfile_in -> sync_all -> persist` writes in `0700` private caches; and 3-attempt exponential retry backoff (`500 ms`, `1500 ms`, `3000 ms`).
 
 ---
@@ -53,8 +54,8 @@ Measured solo on Windows x86_64 release builds (`opt-level = 3`, `lto = "thin"`,
 | `3840×2160` Swiss Calendar `DiagonalDappled` | `18.18 ms` | `48.11 ms` | `≤ 60.00 ms` | PASS |
 | `3840×2160` `blake3` cache hit | `0.0009 ms` | `0.0018 ms` | `≤ 0.05 ms` | PASS |
 | `7680×2160` (32:9) Flat render | `13.94 ms` | — | — | INFO |
-| Stripped `gridmat.exe` CLI binary | `2.84 MiB` | — | — | PASS |
-| Stripped `cuttingmat-desktop.exe` binary | `8.77 MiB` | — | — | PASS |
+| Stripped `gridmat.exe` CLI binary | `2.82 MiB` | — | — | PASS |
+| Stripped `cuttingmat-desktop.exe` binary | `9.00 MiB` | — | — | PASS |
 
 ---
 
@@ -137,7 +138,7 @@ Release artifacts produced by `.github/workflows/release.yml` include Windows `.
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                                       # 101 passed, 0 failed (1 ignored bench)
+cargo test --workspace                                       # 104 passed, 0 failed (1 ignored bench)
 python3 scripts/verify_calendar_dates.py
 python3 scripts/golden_diff.py --verify
 python3 scripts/chaos_edid.py
