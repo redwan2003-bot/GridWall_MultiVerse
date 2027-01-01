@@ -139,16 +139,17 @@ jobs:
             -output GridMatFFI.xcframework
           rm -rf xcf-headers
           zip -r GridMatFFI.xcframework.zip GridMatFFI.xcframework
-          MACOS_BIN_DIR=dist-macos MACOS_OUT_DIR=. bash packaging/macos/package_macos.sh 0.1.0
-          IOS_OUT_DIR=. bash packaging/ios/build_ipa.sh 0.1.0
-          shasum -a 256 GridMat-0.1.0-macos-universal.dmg GridMat-0.1.0-macos-universal.pkg GridMat-0.1.0-ios-*.ipa GridMatFFI.xcframework.zip > SHA256SUMS-macos.txt
+          VERSION="0.1.1"
+          MACOS_BIN_DIR=dist-macos MACOS_OUT_DIR=. bash packaging/macos/package_macos.sh "$VERSION"
+          IOS_OUT_DIR=. bash packaging/ios/build_ipa.sh "$VERSION"
+          shasum -a 256 "GridMat-${VERSION}-macos-universal.dmg" "GridMat-${VERSION}-macos-universal.pkg" "GridMat-${VERSION}-ios-"*.ipa GridMatFFI.xcframework.zip > SHA256SUMS-macos.txt
       - uses: actions/upload-artifact@v4
         with:
           name: gridmat-macos-and-ios
           path: |
-            GridMat-0.1.0-macos-universal.dmg
-            GridMat-0.1.0-macos-universal.pkg
-            GridMat-0.1.0-ios-*.ipa
+            GridMat-0.1.1-macos-universal.dmg
+            GridMat-0.1.1-macos-universal.pkg
+            GridMat-0.1.1-ios-*.ipa
             GridMatFFI.xcframework.zip
             SHA256SUMS-macos.txt
 
@@ -178,31 +179,30 @@ jobs:
         env:
           WINDOWS_SIGN_PFX_PATH: ${{ secrets.WINDOWS_SIGN_PFX_PATH }}
         run: |
-          python scripts/generate_app_icons.py
           dotnet tool install --global wix --version 5.0.2
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           New-Item -ItemType Directory -Force -Path releases/windows | Out-Null
-          wix build packaging/windows/gridmat.wxs -arch x64 -b target/release -b . -o GridMat-0.1.0-x86_64.msi
-          pwsh -File scripts/build_windows_installer.ps1 -Version 0.1.0 -ReleaseDir target/release -OutputDir .
+          wix build packaging/windows/gridmat.wxs -arch x64 -b target/release -b . -o GridMat-0.1.1-x86_64.msi
+          pwsh -File scripts/build_windows_installer.ps1 -Version 0.1.1 -ReleaseDir target/release -OutputDir .
           if ($env:WINDOWS_SIGN_PFX_PATH) {
-            signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 GridMat-0.1.0-x86_64.msi GridMat-Setup-0.1.0-x86_64.exe
+            signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 GridMat-0.1.1-x86_64.msi GridMat-Setup-0.1.1-x86_64.exe
           }
       - name: Package zip and checksums
         shell: pwsh
         run: |
-          Compress-Archive -Path target/release/gridmat.exe,target/release/cuttingmat-desktop.exe,LICENSE-MIT,LICENSE-APACHE,README.md -DestinationPath GridMat-0.1.0-windows-x86_64.zip -Force
+          Compress-Archive -Path target/release/gridmat.exe,target/release/cuttingmat-desktop.exe,LICENSE-MIT,LICENSE-APACHE,README.md -DestinationPath GridMat-0.1.1-windows-x86_64.zip -Force
           @(
-            (Get-FileHash GridMat-0.1.0-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower() + "  GridMat-0.1.0-windows-x86_64.zip"
-            (Get-FileHash GridMat-0.1.0-x86_64.msi -Algorithm SHA256).Hash.ToLower() + "  GridMat-0.1.0-x86_64.msi"
-            (Get-FileHash GridMat-Setup-0.1.0-x86_64.exe -Algorithm SHA256).Hash.ToLower() + "  GridMat-Setup-0.1.0-x86_64.exe"
+            (Get-FileHash GridMat-0.1.1-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower() + "  GridMat-0.1.1-windows-x86_64.zip"
+            (Get-FileHash GridMat-0.1.1-x86_64.msi -Algorithm SHA256).Hash.ToLower() + "  GridMat-0.1.1-x86_64.msi"
+            (Get-FileHash GridMat-Setup-0.1.1-x86_64.exe -Algorithm SHA256).Hash.ToLower() + "  GridMat-Setup-0.1.1-x86_64.exe"
           ) | Set-Content SHA256SUMS-windows.txt
       - uses: actions/upload-artifact@v4
         with:
           name: gridmat-windows-x86_64
           path: |
-            GridMat-0.1.0-windows-x86_64.zip
-            GridMat-0.1.0-x86_64.msi
-            GridMat-Setup-0.1.0-x86_64.exe
+            GridMat-0.1.1-windows-x86_64.zip
+            GridMat-0.1.1-x86_64.msi
+            GridMat-Setup-0.1.1-x86_64.exe
             SHA256SUMS-windows.txt
 
   build-android:
@@ -250,26 +250,26 @@ jobs:
         run: |
           gradle -p mobile/android assembleRelease bundleRelease --no-daemon
           if [ -f mobile/android/app/build/outputs/apk/release/app-release.apk ]; then
-            cp mobile/android/app/build/outputs/apk/release/app-release.apk GridMat-0.1.0-universal.apk
+            cp mobile/android/app/build/outputs/apk/release/app-release.apk GridMat-0.1.1-universal.apk
           elif [ -f mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            cp mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk GridMat-0.1.0-universal-unsigned.apk
+            cp mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk GridMat-0.1.1-universal-unsigned.apk
           else
             echo "ERROR: release APK not found" >&2
             exit 1
           fi
           if [ -f mobile/android/app/build/outputs/bundle/release/app-release.aab ]; then
-            cp mobile/android/app/build/outputs/bundle/release/app-release.aab GridMat-0.1.0-playstore.aab
+            cp mobile/android/app/build/outputs/bundle/release/app-release.aab GridMat-0.1.1-playstore.aab
           else
             echo "ERROR: release AAB not found" >&2
             exit 1
           fi
-          sha256sum GridMat-0.1.0-universal*.apk GridMat-0.1.0-playstore*.aab > SHA256SUMS-android.txt
+          sha256sum GridMat-0.1.1-universal*.apk GridMat-0.1.1-playstore*.aab > SHA256SUMS-android.txt
       - uses: actions/upload-artifact@v4
         with:
           name: gridmat-android
           path: |
-            GridMat-0.1.0-universal*.apk
-            GridMat-0.1.0-playstore*.aab
+            GridMat-0.1.1-universal*.apk
+            GridMat-0.1.1-playstore*.aab
             SHA256SUMS-android.txt
 
   sbom-and-release:
