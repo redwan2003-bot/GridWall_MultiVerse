@@ -243,19 +243,22 @@ jobs:
           gradle-version: "8.10.2"
       - name: Build release APK & Play Store AAB
         env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PATH: ${{ secrets.ANDROID_KEYSTORE_PATH }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          trap 'rm -f /tmp/gridmat-upload.jks' EXIT
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -z "${ANDROID_KEYSTORE_PATH:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/gridmat-upload.jks
+            export ANDROID_KEYSTORE_PATH=/tmp/gridmat-upload.jks
+          fi
           gradle -p mobile/android assembleRelease bundleRelease --no-daemon
           if [ -f mobile/android/app/build/outputs/apk/release/app-release.apk ]; then
             cp mobile/android/app/build/outputs/apk/release/app-release.apk GridMat-0.1.1-universal.apk
-          elif [ -f mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            cp mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk GridMat-0.1.1-universal-unsigned.apk
           else
-            echo "ERROR: release APK not found" >&2
-            exit 1
+            echo "::warning::No Android signing secrets configured; skipping unsigned APK so users never download an un-installable package. Set ANDROID_KEYSTORE_BASE64 (or ANDROID_KEYSTORE_PATH), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD."
           fi
           if [ -f mobile/android/app/build/outputs/bundle/release/app-release.aab ]; then
             cp mobile/android/app/build/outputs/bundle/release/app-release.aab GridMat-0.1.1-playstore.aab
@@ -263,13 +266,16 @@ jobs:
             echo "ERROR: release AAB not found" >&2
             exit 1
           fi
-          sha256sum GridMat-0.1.1-universal*.apk GridMat-0.1.1-playstore*.aab > SHA256SUMS-android.txt
+          shopt -s nullglob
+          pkgs=(GridMat-0.1.1-universal.apk GridMat-0.1.1-playstore.aab)
+          sha256sum "${pkgs[@]}" > SHA256SUMS-android.txt
+          rm -f /tmp/gridmat-upload.jks
       - uses: actions/upload-artifact@v4
         with:
           name: gridmat-android
           path: |
-            GridMat-0.1.1-universal*.apk
-            GridMat-0.1.1-playstore*.aab
+            GridMat-0.1.1-universal.apk
+            GridMat-0.1.1-playstore.aab
             SHA256SUMS-android.txt
 
   sbom-and-release:
