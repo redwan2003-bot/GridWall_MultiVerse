@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-0.1.1}"
+VERSION="${1:-0.1.2}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -35,7 +35,7 @@ LAUNCHER
 chmod +x "$APP_DIR/Contents/MacOS/GridMat" "$APP_DIR/Contents/MacOS/cuttingmat-desktop" "$APP_DIR/Contents/MacOS/gridmat"
 
 # Build AppIcon.icns from 1024x1024 master PNG when macOS iconutil/sips are available.
-ICON_SRC="mobile/ios/GridMat/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+ICON_SRC="packaging/macos/AppIcon-macos-1024.png"
 if [[ -f "$ICON_SRC" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
   for sz in 16 32 128 256 512; do
     sips -z "$sz" "$sz" "$ICON_SRC" --out "$ICONSET_DIR/icon_${sz}x${sz}.png" >/dev/null

@@ -21,6 +21,6 @@ path = "src/bin/uniffi_bindgen.rs"
 required-features = ["cli"]
 
 [dependencies]
-cuttingmat-core = { version = "0.1.1", path = "../cuttingmat-core" }
+cuttingmat-core = { version = "0.1.2", path = "../cuttingmat-core" }
 uniffi.workspace = true
 thiserror.workspace = true

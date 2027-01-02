@@ -248,6 +248,10 @@ struct RenderArgs {
     tz_offset_minutes: Option<i32>,
     #[arg(long)]
     date: Option<String>,
+    #[arg(long, default_missing_value = "true", num_args = 0..=1)]
+    clock: Option<bool>,
+    #[arg(long, default_missing_value = "true", num_args = 0..=1)]
+    clock_24h: Option<bool>,
     #[arg(long)]
     hud_preview: bool,
     #[arg(long)]
@@ -792,6 +796,12 @@ fn build_config_from_render_args(args: &RenderArgs) -> Result<MatConfig, String>
             .and_then(|s| s.parse::<u8>().ok())
             .ok_or_else(|| format!("invalid --date '{raw_date}' (expected YYYY-MM-DD)"))?;
         cfg.calendar.date_override = Some((y, m, d));
+    }
+    if let Some(clock) = args.clock {
+        cfg.calendar.show_clock = clock;
+    }
+    if let Some(c24) = args.clock_24h {
+        cfg.calendar.clock_24h = c24;
     }
 
     Ok(cfg.clamped())

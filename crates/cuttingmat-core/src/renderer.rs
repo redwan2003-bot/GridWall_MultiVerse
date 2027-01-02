@@ -12,7 +12,7 @@ use crate::geometry::{
 };
 use crate::grain::fill_surface_background;
 use crate::hash::{compute_solar_state, compute_state_hash};
-use crate::modes::render_swiss_overlay;
+use crate::modes::{render_cutting_mat_clock, render_swiss_overlay};
 use crate::palette::{resolve_palette, ResolvedPalette, RgbaColor};
 use crate::shadow::apply_shadow_pass;
 use crate::typography::{render_labels_and_stamp_scaled, GlyphCache};
@@ -117,6 +117,7 @@ fn render_internal(
                 palette.text,
                 ui_scale,
             )?;
+            render_cutting_mat_clock(&mut pixels, display, &layout, cfg, runtime, &palette)?;
         }
         AppMode::SwissCalendar => {
             render_swiss_overlay(&mut pixels, display, &layout, cfg, runtime, &palette, false)?;

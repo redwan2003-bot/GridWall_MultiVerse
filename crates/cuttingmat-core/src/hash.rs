@@ -190,6 +190,22 @@ pub fn compute_state_hash(
         }
     }
 
+    // Domain-tagged wall-clock state: omitted when disabled so all 12 golden hashes stay pinned.
+    if cfg.calendar.show_clock {
+        let date = resolve_effective_date(&cfg.calendar, runtime);
+        let (hour, minute) =
+            crate::calendar::math::resolve_effective_time_hm(&cfg.calendar, runtime);
+        hasher.update(b"gridmat-clock-v1");
+        hasher.update(&[
+            u8::from(cfg.calendar.clock_24h),
+            date.month,
+            date.day,
+            hour as u8,
+            minute as u8,
+        ]);
+        hasher.update(&date.year.to_le_bytes());
+    }
+
     Ok(*hasher.finalize().as_bytes())
 }
 
@@ -332,5 +348,41 @@ mod tests {
             }
         }
         assert_eq!(daily.len(), 31);
+    }
+
+    #[test]
+    fn clock_hash_is_stable_within_minute_and_changes_across_minute_boundary() {
+        let d = DisplayGeometry::new("DP-1", 1920, 1080);
+        let base_cfg = MatConfig::default();
+        let rt_a = RuntimeState {
+            timestamp_secs: 1_800_000_000,
+            ..RuntimeState::default()
+        };
+        let rt_b = RuntimeState {
+            timestamp_secs: 1_800_000_020,
+            ..RuntimeState::default()
+        };
+        let rt_next_min = RuntimeState {
+            timestamp_secs: 1_800_000_060,
+            ..RuntimeState::default()
+        };
+
+        let base_h1 = compute_state_hash(&d, &base_cfg, &rt_a).ok();
+        let base_h2 = compute_state_hash(&d, &base_cfg, &rt_next_min).ok();
+        assert_eq!(base_h1, base_h2);
+
+        let mut clock_cfg = base_cfg.clone();
+        clock_cfg.calendar.show_clock = true;
+        let c1 = compute_state_hash(&d, &clock_cfg, &rt_a).ok();
+        let c2 = compute_state_hash(&d, &clock_cfg, &rt_b).ok();
+        let c3 = compute_state_hash(&d, &clock_cfg, &rt_next_min).ok();
+        assert_eq!(c1, c2);
+        assert_ne!(c1, c3);
+        assert_ne!(c1, base_h1);
+
+        let mut clock_24_cfg = clock_cfg;
+        clock_24_cfg.calendar.clock_24h = true;
+        let c24 = compute_state_hash(&d, &clock_24_cfg, &rt_a).ok();
+        assert_ne!(c1, c24);
     }
 }

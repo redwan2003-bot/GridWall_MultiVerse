@@ -12,7 +12,7 @@ name = "gridmat"
 path = "src/main.rs"
 
 [dependencies]
-cuttingmat-core = { version = "0.1.1", path = "../cuttingmat-core" }
+cuttingmat-core = { version = "0.1.2", path = "../cuttingmat-core" }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

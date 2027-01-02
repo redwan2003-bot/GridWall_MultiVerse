@@ -116,6 +116,8 @@ pub struct FfiCalendarConfig {
     pub show_date_stream_on_tablet: bool,
     pub progress_mode: FfiYearProgressMode,
     pub tz_offset_minutes: i32,
+    pub show_clock: bool,
+    pub clock_24h: bool,
 }
 
 /// Grid alignment strategy.
@@ -545,6 +547,8 @@ pub fn default_mat_config() -> FfiMatConfig {
             show_date_stream_on_tablet: false,
             progress_mode: FfiYearProgressMode::MonthlyRange,
             tz_offset_minutes: 0,
+            show_clock: cfg.calendar.show_clock,
+            clock_24h: cfg.calendar.clock_24h,
         },
     }
 }
@@ -770,6 +774,8 @@ fn convert_config(cfg: &FfiMatConfig) -> Result<MatConfig, FfiError> {
             tz_offset_minutes: cfg.calendar.tz_offset_minutes,
             auto_tz: false,
             date_override: None,
+            show_clock: cfg.calendar.show_clock,
+            clock_24h: cfg.calendar.clock_24h,
         },
     }
     .clamped())
@@ -1035,6 +1041,8 @@ fn format_normalized_toml(cfg: &MatConfig) -> String {
         cfg.calendar.tz_offset_minutes
     ));
     out.push_str(&format!("auto_tz = {}\n", cfg.calendar.auto_tz));
+    out.push_str(&format!("show_clock = {}\n", cfg.calendar.show_clock));
+    out.push_str(&format!("clock_24h = {}\n", cfg.calendar.clock_24h));
     if let Some((y, m, d)) = cfg.calendar.date_override {
         out.push_str(&format!("date_override = [{y}, {m}, {d}]\n"));
     }
@@ -1461,6 +1469,8 @@ show_date_stream_on_tablet = true
 progress_mode = "LiveExact"
 tz_offset_minutes = 360
 auto_tz = false
+show_clock = true
+clock_24h = true
 date_override = [2027, 2, 14]
 "#;
         let res = validate_and_normalize_config_toml(raw.to_string());
@@ -1479,6 +1489,8 @@ date_override = [2027, 2, 14]
             .contains("progress_mode = \"LiveExact\""));
         assert!(res.normalized_toml.contains("tz_offset_minutes = 360"));
         assert!(res.normalized_toml.contains("auto_tz = false"));
+        assert!(res.normalized_toml.contains("show_clock = true"));
+        assert!(res.normalized_toml.contains("clock_24h = true"));
         assert!(res
             .normalized_toml
             .contains("date_override = [2027, 2, 14]"));
@@ -1495,6 +1507,8 @@ date_override = [2027, 2, 14]
         assert_eq!(parsed.calendar.progress_mode, YearProgressMode::LiveExact);
         assert_eq!(parsed.calendar.tz_offset_minutes, 360);
         assert!(!parsed.calendar.auto_tz);
+        assert!(parsed.calendar.show_clock);
+        assert!(parsed.calendar.clock_24h);
         assert_eq!(parsed.calendar.date_override, Some((2027, 2, 14)));
 
         // Custom weekend pair round-trip.

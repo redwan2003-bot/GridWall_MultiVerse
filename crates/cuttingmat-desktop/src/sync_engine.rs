@@ -519,7 +519,11 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
             self.degraded_status = None;
             let _ = prune_stale_cache_files(&self.cache_dir, &active_filenames);
         }
-        if report.applied > 0 && self.engine_cfg.show_hud_on_update {
+        let is_auto_temporal = matches!(
+            batch.last_event,
+            DisplayEvent::DateChanged | DisplayEvent::TimeChanged
+        );
+        if report.applied > 0 && self.engine_cfg.show_hud_on_update && !is_auto_temporal {
             if let (Some(notifier), Some(info)) = (&self.hud_notifier, &primary_hud_info) {
                 notifier(info);
             }
@@ -537,25 +541,30 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
         );
 
         loop {
-            let sleep_until_midnight = if debouncer.next_deadline().is_none()
-                && self.config.app_mode != AppMode::CuttingMat
-            {
+            let next_temporal = if debouncer.next_deadline().is_none() {
                 let now_secs = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map(|d| d.as_secs())
                     .unwrap_or(0);
-                let effective_cfg = self.effective_config();
-                let target = next_local_midnight_utc_secs(
-                    now_secs,
-                    effective_cfg.calendar.tz_offset_minutes,
-                );
-                let wait_secs = target.saturating_sub(now_secs).max(1);
-                Some(Duration::from_secs(wait_secs))
+                if self.config.calendar.show_clock {
+                    let wait_secs = (60 - (now_secs % 60)).max(1);
+                    Some((Duration::from_secs(wait_secs), DisplayEvent::TimeChanged))
+                } else if self.config.app_mode != AppMode::CuttingMat {
+                    let effective_cfg = self.effective_config();
+                    let target = next_local_midnight_utc_secs(
+                        now_secs,
+                        effective_cfg.calendar.tz_offset_minutes,
+                    );
+                    let wait_secs = target.saturating_sub(now_secs).max(1);
+                    Some((Duration::from_secs(wait_secs), DisplayEvent::DateChanged))
+                } else {
+                    None
+                }
             } else {
                 None
             };
 
-            match (debouncer.next_deadline(), sleep_until_midnight) {
+            match (debouncer.next_deadline(), next_temporal) {
                 (None, None) => match rx.recv() {
                     Ok(event) => {
                         debouncer.push(event, Instant::now());
@@ -568,7 +577,7 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
                     }
                     Err(_) => break,
                 },
-                (None, Some(wait)) => match rx.recv_timeout(wait) {
+                (None, Some((wait, tick_event))) => match rx.recv_timeout(wait) {
                     Ok(event) => {
                         debouncer.push(event, Instant::now());
                         if let Some(batch) = debouncer.poll_flush(Instant::now()) {
@@ -579,7 +588,7 @@ impl<P: DisplayProvider, A: WallpaperApplier> SyncEngine<P, A> {
                         }
                     }
                     Err(RecvTimeoutError::Timeout) => {
-                        let _ = self.reconcile_once(DisplayEvent::DateChanged, false);
+                        let _ = self.reconcile_once(tick_event, false);
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 },

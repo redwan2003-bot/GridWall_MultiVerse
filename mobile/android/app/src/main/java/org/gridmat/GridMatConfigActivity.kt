@@ -1,6 +1,7 @@
 package org.gridmat
 
 import android.app.WallpaperManager
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
@@ -38,8 +39,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -47,12 +51,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.cuttingmat_ffi.FfiDisplayGeometry
 import uniffi.cuttingmat_ffi.FfiException
@@ -109,7 +116,11 @@ class GridMatConfigActivity : ComponentActivity() {
                                     )
                                 )
                             }
-                            startActivity(intent)
+                            try {
+                                startActivity(intent)
+                            } catch (_: ActivityNotFoundException) {
+                                startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
+                            }
                         },
                     )
                 }
@@ -118,7 +129,7 @@ class GridMatConfigActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun GridMatConfiguratorScreen(
     store: PreferencesStore,
@@ -126,6 +137,7 @@ private fun GridMatConfiguratorScreen(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
+    val scope = rememberCoroutineScope()
     val osDark =
         (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
@@ -140,7 +152,11 @@ private fun GridMatConfiguratorScreen(
     var previousRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var lastPreviewHash by remember { mutableStateOf<ByteArray?>(null) }
     var hudTriggerSeq by remember { mutableIntStateOf(0) }
+    var hudSubtitle by remember { mutableStateOf("") }
     var showGlassHud by remember { mutableStateOf(false) }
+    var showApplySheet by remember { mutableStateOf(false) }
+    var isApplyingStatic by remember { mutableStateOf(false) }
+    var minuteTick by remember { mutableIntStateOf(0) }
 
     val displayMetrics = context.resources.displayMetrics
     val deviceDisplay = remember(
@@ -187,7 +203,77 @@ private fun GridMatConfiguratorScreen(
         prefs = next
         store.save(next)
         pruneTempCache(context)
+        hudSubtitle = "${realW}×${realH} · 0 old versions saved"
         hudTriggerSeq += 1
+    }
+
+    fun applyStaticWallpaper(targetFlags: Int, targetLabel: String, reserveLockClock: Boolean) {
+        if (isApplyingStatic) return
+        isApplyingStatic = true
+        showApplySheet = false
+        val targetDisplay = if (reserveLockClock) {
+            val minLockTop = (realH * 0.24f).roundToInt().toUInt()
+            deviceDisplay.copy(
+                safeInsets = deviceDisplay.safeInsets.copy(
+                    top = maxOf(deviceDisplay.safeInsets.top, minLockTop),
+                )
+            )
+        } else {
+            deviceDisplay
+        }
+        val prefsSnap = prefs
+        scope.launch {
+            val ok = withContext(Dispatchers.Default) {
+                var tempBmp: Bitmap? = null
+                try {
+                    val runtime = FfiRuntimeState(
+                        osDarkMode = osDark,
+                        timestampSecs = (System.currentTimeMillis() / 1000L).coerceAtLeast(0L).toULong(),
+                        reducedMotion = false,
+                        lowPowerMode = false,
+                    )
+                    val res = renderRgbaIfChanged(
+                        display = targetDisplay,
+                        config = GridMatConfigMapper.toFfiConfig(prefsSnap, targetDisplay.scaleFactor),
+                        runtime = runtime,
+                        lastHash = null,
+                    )
+                    if (res.status != FfiRenderStatus.RENDERED) return@withContext false
+                    val bmp = Bitmap.createBitmap(
+                        res.widthPx.toInt(),
+                        res.heightPx.toInt(),
+                        Bitmap.Config.ARGB_8888,
+                    )
+                    tempBmp = bmp
+                    bmp.copyPixelsFromBuffer(ByteBuffer.wrap(res.pixelsOrPng))
+                    val wm = WallpaperManager.getInstance(context)
+                    wm.setBitmap(bmp, null, true, targetFlags)
+                    true
+                } catch (_: Throwable) {
+                    false
+                } finally {
+                    if (tempBmp != null && !tempBmp.isRecycled) {
+                        tempBmp.recycle()
+                    }
+                }
+            }
+            isApplyingStatic = false
+            hudSubtitle = if (ok) {
+                "Applied to $targetLabel"
+            } else {
+                "Could not apply to $targetLabel"
+            }
+            hudTriggerSeq += 1
+        }
+    }
+
+    LaunchedEffect(prefs.showClock) {
+        while (prefs.showClock) {
+            val nowMs = System.currentTimeMillis()
+            val waitMs = (60_000L - (nowMs % 60_000L)).coerceAtLeast(250L)
+            delay(waitMs)
+            minuteTick += 1
+        }
     }
 
     LaunchedEffect(hudTriggerSeq) {
@@ -200,7 +286,7 @@ private fun GridMatConfiguratorScreen(
 
     // Render preview at the phone's EXACT native resolution & safe insets so borders,
     // rulers, font scale, and cell count match the live wallpaper 1:1 with zero cropping.
-    LaunchedEffect(prefs, osDark, deviceDisplay) {
+    LaunchedEffect(prefs, osDark, deviceDisplay, minuteTick) {
         delay(50)
         val rendered = withContext(Dispatchers.Default) {
             val runtime = FfiRuntimeState(
@@ -315,10 +401,11 @@ private fun GridMatConfiguratorScreen(
         }
 
         Button(
-            onClick = onLaunchWallpaperPicker,
+            onClick = { showApplySheet = true },
+            enabled = !isApplyingStatic,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Set Live Wallpaper")
+            Text(if (isApplyingStatic) "Applying…" else "Apply Wallpaper")
         }
 
         // Mode & Swiss Typographic Calendar
@@ -409,6 +496,41 @@ private fun GridMatConfiguratorScreen(
                 Switch(
                     checked = prefs.todayHighlight,
                     onCheckedChange = { updatePrefs(prefs.copy(todayHighlight = it)) },
+                )
+            }
+        }
+
+        // Offline Zero-Loop Swiss Typographic Clock
+        SectionTitle("Clock")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Show Clock", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Zero-loop wall clock synced via ACTION_TIME_TICK while visible.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = prefs.showClock,
+                onCheckedChange = { updatePrefs(prefs.copy(showClock = it)) },
+            )
+        }
+        if (prefs.showClock) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !prefs.clock24h,
+                    onClick = { updatePrefs(prefs.copy(clock24h = false)) },
+                    label = { Text("12-Hour (AM/PM)") },
+                )
+                FilterChip(
+                    selected = prefs.clock24h,
+                    onClick = { updatePrefs(prefs.copy(clock24h = true)) },
+                    label = { Text("24-Hour") },
                 )
             }
         }
@@ -813,13 +935,112 @@ private fun GridMatConfiguratorScreen(
                     color = Color.White,
                 )
                 Text(
-                    text = "${realW}×${realH} · 0 old versions saved",
+                    text = hudSubtitle.ifEmpty { "${realW}×${realH} · 0 old versions saved" },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.72f),
                 )
             }
         }
     }
+
+    if (showApplySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showApplySheet = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Set wallpaper on",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "100% offline · ${realW}×${realH} native pixels",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                WallpaperTargetRow(
+                    title = "Home screen",
+                    subtitle = "Apply crisp static wallpaper to your launcher.",
+                    onClick = {
+                        applyStaticWallpaper(
+                            targetFlags = WallpaperManager.FLAG_SYSTEM,
+                            targetLabel = "Home screen",
+                            reserveLockClock = false,
+                        )
+                    },
+                )
+                HorizontalDivider()
+                WallpaperTargetRow(
+                    title = "Lock screen",
+                    subtitle = "Reserves top safe area so nothing overlaps the system clock.",
+                    onClick = {
+                        applyStaticWallpaper(
+                            targetFlags = WallpaperManager.FLAG_LOCK,
+                            targetLabel = "Lock screen",
+                            reserveLockClock = true,
+                        )
+                    },
+                )
+                HorizontalDivider()
+                WallpaperTargetRow(
+                    title = "Home and Lock screens",
+                    subtitle = "Applies to both screens in one tap.",
+                    onClick = {
+                        applyStaticWallpaper(
+                            targetFlags = WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK,
+                            targetLabel = "Home & Lock screens",
+                            reserveLockClock = prefs.appModeName != "CUTTING_MAT" || prefs.showClock,
+                        )
+                    },
+                )
+                HorizontalDivider()
+                WallpaperTargetRow(
+                    title = "Live Wallpaper (Auto-Sync)",
+                    subtitle = "Auto-updates clock, date & dark mode. System preview lets you choose Home or Home + Lock.",
+                    onClick = {
+                        showApplySheet = false
+                        onLaunchWallpaperPicker()
+                    },
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun WallpaperTargetRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Medium,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

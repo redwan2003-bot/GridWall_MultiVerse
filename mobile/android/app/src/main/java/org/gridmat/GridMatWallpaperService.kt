@@ -239,6 +239,8 @@ internal object GridMatConfigMapper {
                 showDateStreamOnTablet = false,
                 progressMode = progressMode,
                 tzOffsetMinutes = tzOffsetMinutes,
+                showClock = prefs.showClock,
+                clock24h = prefs.clock24h,
             ),
         )
     }
@@ -273,11 +275,41 @@ class GridMatWallpaperService : WallpaperService() {
         private var reusableBitmap: Bitmap? = null
         private var lastHash: ByteArray? = null
         private var lastRenderedDateKey: Int = 0
+        private var lastRenderedMinuteKey: Long = -1L
+        private var timeTickRegistered: Boolean = false
         private var surfaceWidth: Int = 0
         private var surfaceHeight: Int = 0
         private var isVisibleState: Boolean = false
         private var isDirty: Boolean = true
         private val blitPaint = Paint()
+
+        private val timeTickReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_TIME_TICK) {
+                    markDirtyAndRedrawIfVisible("time_tick")
+                }
+            }
+        }
+
+        private fun syncTimeTickRegistration(wantClock: Boolean) {
+            val shouldRegister = isVisibleState && wantClock
+            if (shouldRegister && !timeTickRegistered) {
+                val filter = IntentFilter(Intent.ACTION_TIME_TICK)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(timeTickReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    registerReceiver(timeTickReceiver, filter)
+                }
+                timeTickRegistered = true
+            } else if (!shouldRegister && timeTickRegistered) {
+                try {
+                    unregisterReceiver(timeTickReceiver)
+                } catch (_: IllegalArgumentException) {
+                    // Already unregistered during teardown.
+                }
+                timeTickRegistered = false
+            }
+        }
 
         private val dateChangeReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -317,6 +349,7 @@ class GridMatWallpaperService : WallpaperService() {
             if (key == PreferencesStore.KEY_LAST_HASH_HEX) {
                 return@OnSharedPreferenceChangeListener
             }
+            syncTimeTickRegistration(prefsStore.load().showClock)
             markDirtyAndRedrawIfVisible("prefs_updated")
         }
 
@@ -347,6 +380,7 @@ class GridMatWallpaperService : WallpaperService() {
             activeEngines.remove(this)
             displayManager.unregisterDisplayListener(displayListener)
             prefsStore.unregisterListener(prefListener)
+            syncTimeTickRegistration(false)
             try {
                 unregisterReceiver(dateChangeReceiver)
             } catch (_: IllegalArgumentException) {
@@ -378,9 +412,14 @@ class GridMatWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             isVisibleState = visible
+            val prefs = prefsStore.load()
+            syncTimeTickRegistration(prefs.showClock)
             if (visible) {
-                // Guarantee 0% wake locks and instant accuracy on unlock across midnight/travel.
-                if (currentLocalDateKey() != lastRenderedDateKey) {
+                // Guarantee 0% wake locks and instant accuracy on unlock across midnight/travel/minute ticks.
+                val nowMinute = System.currentTimeMillis() / 60_000L
+                if (currentLocalDateKey() != lastRenderedDateKey ||
+                    (prefs.showClock && nowMinute != lastRenderedMinuteKey)
+                ) {
                     isDirty = true
                 }
                 if (isDirty) {
@@ -418,6 +457,7 @@ class GridMatWallpaperService : WallpaperService() {
                 surfaceHeightOverride = surfaceHeight,
             ) ?: return
             val prefs = prefsStore.load()
+            syncTimeTickRegistration(prefs.showClock)
             val config = GridMatConfigMapper.toFfiConfig(prefs, metrics.scaleFactor)
             val runtime = queryRuntimeState()
 
@@ -455,6 +495,7 @@ class GridMatWallpaperService : WallpaperService() {
 
             lastHash = result.stateHash.copyOf()
             lastRenderedDateKey = currentLocalDateKey()
+            lastRenderedMinuteKey = System.currentTimeMillis() / 60_000L
             prefsStore.saveLastHash(lastHash)
             pruneTempCache(applicationContext)
             isDirty = false

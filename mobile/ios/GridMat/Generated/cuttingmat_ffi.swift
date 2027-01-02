@@ -663,16 +663,20 @@ public struct FfiCalendarConfig: Equatable, Hashable {
     public var showDateStreamOnTablet: Bool
     public var progressMode: FfiYearProgressMode
     public var tzOffsetMinutes: Int32
+    public var showClock: Bool
+    public var clock24h: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(style: FfiCalendarStyle, weekendRule: FfiWeekendRule, showTodayHighlight: Bool, showDateStreamOnTablet: Bool, progressMode: FfiYearProgressMode, tzOffsetMinutes: Int32) {
+    public init(style: FfiCalendarStyle, weekendRule: FfiWeekendRule, showTodayHighlight: Bool, showDateStreamOnTablet: Bool, progressMode: FfiYearProgressMode, tzOffsetMinutes: Int32, showClock: Bool, clock24h: Bool) {
         self.style = style
         self.weekendRule = weekendRule
         self.showTodayHighlight = showTodayHighlight
         self.showDateStreamOnTablet = showDateStreamOnTablet
         self.progressMode = progressMode
         self.tzOffsetMinutes = tzOffsetMinutes
+        self.showClock = showClock
+        self.clock24h = clock24h
     }
 
     
@@ -696,7 +700,9 @@ public struct FfiConverterTypeFfiCalendarConfig: FfiConverterRustBuffer {
                 showTodayHighlight: FfiConverterBool.read(from: &buf), 
                 showDateStreamOnTablet: FfiConverterBool.read(from: &buf), 
                 progressMode: FfiConverterTypeFfiYearProgressMode.read(from: &buf), 
-                tzOffsetMinutes: FfiConverterInt32.read(from: &buf)
+                tzOffsetMinutes: FfiConverterInt32.read(from: &buf), 
+                showClock: FfiConverterBool.read(from: &buf), 
+                clock24h: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -707,6 +713,8 @@ public struct FfiConverterTypeFfiCalendarConfig: FfiConverterRustBuffer {
         FfiConverterBool.write(value.showDateStreamOnTablet, into: &buf)
         FfiConverterTypeFfiYearProgressMode.write(value.progressMode, into: &buf)
         FfiConverterInt32.write(value.tzOffsetMinutes, into: &buf)
+        FfiConverterBool.write(value.showClock, into: &buf)
+        FfiConverterBool.write(value.clock24h, into: &buf)
     }
 }
 

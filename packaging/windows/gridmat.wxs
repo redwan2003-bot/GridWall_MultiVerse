@@ -3,7 +3,7 @@
   <Package
       Name="GridMat"
       Manufacturer="GridMat Contributors"
-      Version="0.1.1.0"
+      Version="0.1.2.0"
       UpgradeCode="6F1E9D2A-7B34-4C88-9A15-2D4E8F6B3C10"
       Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />

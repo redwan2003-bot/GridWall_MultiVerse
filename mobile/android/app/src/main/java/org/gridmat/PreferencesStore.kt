@@ -33,6 +33,8 @@ data class GridMatPrefs(
     val weekendRuleName: String = "SAT_SUN", // "SAT_SUN", "FRI_SAT"
     val todayHighlight: Boolean = false,
     val progressModeName: String = "MONTHLY_RANGE", // "MONTHLY_RANGE", "LIVE_EXACT"
+    val showClock: Boolean = false,
+    val clock24h: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_PALETTE_ID = "classic_craft_green"
@@ -114,6 +116,8 @@ class PreferencesStore(context: Context) {
             todayHighlight = prefs.getBoolean(KEY_TODAY_HIGHLIGHT, false),
             progressModeName = prefs.getString(KEY_PROGRESS_MODE, "MONTHLY_RANGE")
                 ?: "MONTHLY_RANGE",
+            showClock = prefs.getBoolean(KEY_SHOW_CLOCK, false),
+            clock24h = prefs.getBoolean(KEY_CLOCK_24H, false),
         )
     }
 
@@ -162,6 +166,8 @@ class PreferencesStore(context: Context) {
             .putString(KEY_WEEKEND_RULE, value.weekendRuleName)
             .putBoolean(KEY_TODAY_HIGHLIGHT, value.todayHighlight)
             .putString(KEY_PROGRESS_MODE, value.progressModeName)
+            .putBoolean(KEY_SHOW_CLOCK, value.showClock)
+            .putBoolean(KEY_CLOCK_24H, value.clock24h)
             .apply()
     }
 
@@ -207,5 +213,7 @@ class PreferencesStore(context: Context) {
         private const val KEY_WEEKEND_RULE = "weekend_rule"
         private const val KEY_TODAY_HIGHLIGHT = "today_highlight"
         private const val KEY_PROGRESS_MODE = "progress_mode"
+        private const val KEY_SHOW_CLOCK = "show_clock"
+        private const val KEY_CLOCK_24H = "clock_24h"
     }
 }

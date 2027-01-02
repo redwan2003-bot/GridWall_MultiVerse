@@ -53,9 +53,19 @@ struct RenderCurrentWallpaperIntent: AppIntent {
     @Parameter(title: "Highlight Today", default: false)
     var highlightToday: Bool
 
+    @Parameter(title: "Show Clock", default: false)
+    var showClock: Bool
+
+    @Parameter(title: "24-Hour Clock", default: false)
+    var clock24h: Bool
+
+    @Parameter(title: "Target Lock Screen Safe Zone", default: true)
+    var lockScreenSafeZone: Bool
+
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
+        let includeClockZone = lockScreenSafeZone
         let metrics = await MainActor.run {
-            DeviceMetricsTable.current(includeLockScreenClockZone: true)
+            DeviceMetricsTable.current(includeLockScreenClockZone: includeClockZone)
         }
         let display = FfiDisplayGeometry(
             monitorId: "ios-\(metrics.modelIdentifier)",
@@ -96,7 +106,9 @@ struct RenderCurrentWallpaperIntent: AppIntent {
             showTodayHighlight: highlightToday,
             showDateStreamOnTablet: false,
             progressMode: .monthlyRange,
-            tzOffsetMinutes: Int32(tzMinutes)
+            tzOffsetMinutes: Int32(tzMinutes),
+            showClock: showClock,
+            clock24h: clock24h
         )
 
         let runtime = FfiRuntimeState(

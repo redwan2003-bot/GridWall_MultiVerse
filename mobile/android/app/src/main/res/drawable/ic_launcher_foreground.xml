@@ -4,35 +4,23 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer cutting-mat border strictly inside adaptive icon safe zone (26..82) -->
+    <!-- 45-degree diagonal drop shadow -->
     <path
-        android:strokeColor="#E8EFEA"
-        android:strokeWidth="2.4"
-        android:strokeLineJoin="miter"
-        android:pathData="M31,31h46v46h-46z" />
-    <!-- Subtle inner major grid -->
+        android:fillColor="#074863"
+        android:fillAlpha="0.42"
+        android:pathData="M35.5,60 L72.5,60 L100.5,88 L63.5,88 Z" />
+    <!-- Left and right rounded-cap antennas -->
     <path
-        android:strokeColor="#88B5A4"
-        android:strokeWidth="1.1"
-        android:pathData="M46.3,31v46 M61.7,31v46 M31,46.3h46 M31,61.7h46" />
-    <!-- 45-degree diagonal drafting guide -->
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:pathData="M43.2,45.5 L37.8,36.8 M64.8,45.5 L70.2,36.8" />
+    <!-- Semi-circular white dome -->
     <path
-        android:strokeColor="#A7D4C3"
-        android:strokeWidth="1.1"
-        android:strokeAlpha="0.8"
-        android:pathData="M31,77 L77,31" />
-    <!-- Center precision crosshair + ring -->
+        android:fillColor="#FFFFFF"
+        android:pathData="M35.5,60 A18.5,18.5 0 0,1 72.5,60 Z" />
+    <!-- Eyes cut out in deep blueprint teal -->
     <path
-        android:strokeColor="#E8EFEA"
-        android:strokeWidth="1.8"
-        android:pathData="M54,48 A6,6 0 1,0 54,60 A6,6 0 1,0 54,48 Z" />
-    <path
-        android:strokeColor="#E8EFEA"
-        android:strokeWidth="1.4"
-        android:pathData="M54,43v22 M43,54h22" />
-    <!-- Corner L-bracket registration marks -->
-    <path
-        android:strokeColor="#CFE3DA"
-        android:strokeWidth="1.6"
-        android:pathData="M26,32v-6h6 M76,26h6v6 M26,76v6h6 M76,82h6v-6" />
+        android:fillColor="#0D6182"
+        android:pathData="M45.5,49.75 A2.05,2.05 0 1,0 45.5,53.85 A2.05,2.05 0 1,0 45.5,49.75 Z M62.5,49.75 A2.05,2.05 0 1,0 62.5,53.85 A2.05,2.05 0 1,0 62.5,49.75 Z" />
 </vector>

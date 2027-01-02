@@ -19,9 +19,10 @@ pub mod typography;
 
 pub use calendar::{
     civil_from_days, compute_month_summary, day_of_year_zero_based, days_from_civil, days_in_month,
-    days_in_year, format_date_token, format_issue_badge, format_month_year_stack, is_leap_year,
-    local_date_from_unix, local_datetime_from_unix, month_days_list, month_hyphenated_lines,
-    month_name, next_local_midnight_utc_secs, parse_tzif_offset_minutes, resolve_effective_date,
+    days_in_year, format_date_token, format_issue_badge, format_month_year_stack,
+    format_swiss_clock, is_leap_year, local_date_from_unix, local_datetime_from_unix,
+    month_days_list, month_hyphenated_lines, month_name, next_local_midnight_utc_secs,
+    parse_tzif_offset_minutes, resolve_effective_date, resolve_effective_time_hm,
     sanitize_calendar_label, spelled_count, spelled_day_count, weekend_blocks_in_month, DateFormat,
     LocalDate, MonthLabel, MonthSummary, Weekday, WeekendRule, MAX_CALENDAR_LABEL_CHARS,
     MAX_CALENDAR_YEAR, MIN_CALENDAR_YEAR,
@@ -45,7 +46,9 @@ pub use hash::{compute_solar_state, compute_state_hash, state_hash_hex, SolarSta
 pub use hud::{
     composite_glass_hud_centered, render_glass_hud_premul_bgra, render_glass_hud_rgba, GlassHudInfo,
 };
-pub use modes::{render_swiss_overlay, resolve_calendar_style, ResolvedCalendarStyle};
+pub use modes::{
+    render_cutting_mat_clock, render_swiss_overlay, resolve_calendar_style, ResolvedCalendarStyle,
+};
 pub use palette::{
     curated_palette_metadata, palette_accent_color, parse_hex_color, resolve_palette,
     swiss_palette_metadata, CustomPalette, PaletteId, PaletteMetadata, ResolvedPalette, RgbaColor,

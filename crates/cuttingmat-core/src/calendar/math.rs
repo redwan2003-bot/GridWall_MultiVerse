@@ -347,6 +347,34 @@ pub fn resolve_effective_date(config: &CalendarConfig, runtime: &RuntimeState) -
     local_date_from_unix(runtime.timestamp_secs, config.tz_offset_minutes)
 }
 
+/// Resolves the local `(hour, minute)` (`0..=23`, `0..=59`) from `runtime.timestamp_secs`.
+pub fn resolve_effective_time_hm(config: &CalendarConfig, runtime: &RuntimeState) -> (u32, u32) {
+    let (_, hour, minute, _) =
+        local_datetime_from_unix(runtime.timestamp_secs, config.tz_offset_minutes);
+    (hour.min(23), minute.min(59))
+}
+
+/// Formats a Swiss typographic wall clock as `("HH:MM", Option<"AM" | "PM">)`.
+pub fn format_swiss_clock(
+    hour24: u32,
+    minute: u32,
+    clock_24h: bool,
+) -> (String, Option<&'static str>) {
+    let h = hour24.min(23);
+    let m = minute.min(59);
+    if clock_24h {
+        (format!("{h:02}:{m:02}"), None)
+    } else {
+        let (h12, meridiem) = match h {
+            0 => (12, "AM"),
+            1..=11 => (h, "AM"),
+            12 => (12, "PM"),
+            _ => (h - 12, "PM"),
+        };
+        (format!("{h12:02}:{m:02}"), Some(meridiem))
+    }
+}
+
 fn read_be_u32(data: &[u8], offset: usize) -> Option<u32> {
     let bytes: [u8; 4] = data.get(offset..offset.checked_add(4)?)?.try_into().ok()?;
     Some(u32::from_be_bytes(bytes))
@@ -579,5 +607,39 @@ mod tests {
         assert_eq!(parse_tzif_offset_minutes(b"NOT_TZIF", 0), None);
         assert_eq!(parse_tzif_offset_minutes(&buf[..40], 0), None);
         assert_eq!(parse_tzif_offset_minutes(&buf[..buf.len() - 10], 0), None);
+    }
+
+    #[test]
+    fn swiss_clock_formats_12h_24h_and_tz_offsets() {
+        assert_eq!(
+            format_swiss_clock(0, 0, false),
+            ("12:00".to_string(), Some("AM"))
+        );
+        assert_eq!(format_swiss_clock(0, 0, true), ("00:00".to_string(), None));
+        assert_eq!(
+            format_swiss_clock(12, 5, false),
+            ("12:05".to_string(), Some("PM"))
+        );
+        assert_eq!(format_swiss_clock(12, 5, true), ("12:05".to_string(), None));
+        assert_eq!(
+            format_swiss_clock(19, 34, false),
+            ("07:34".to_string(), Some("PM"))
+        );
+        assert_eq!(
+            format_swiss_clock(19, 34, true),
+            ("19:34".to_string(), None)
+        );
+
+        // 2027-01-31 13:34:00 UTC == 19:34 +06:00
+        let ts = (days_from_civil(2027, 1, 31) * SECS_PER_DAY + 13 * 3600 + 34 * 60) as u64;
+        let cal = CalendarConfig {
+            tz_offset_minutes: 360,
+            ..CalendarConfig::default()
+        };
+        let rt = RuntimeState {
+            timestamp_secs: ts,
+            ..RuntimeState::default()
+        };
+        assert_eq!(resolve_effective_time_hm(&cal, &rt), (19, 34));
     }
 }

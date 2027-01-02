@@ -1247,6 +1247,10 @@ data class FfiCalendarConfig (
     var `progressMode`: FfiYearProgressMode
     , 
     var `tzOffsetMinutes`: kotlin.Int
+    , 
+    var `showClock`: kotlin.Boolean
+    , 
+    var `clock24h`: kotlin.Boolean
     
 ){
     
@@ -1269,6 +1273,8 @@ public object FfiConverterTypeFfiCalendarConfig: FfiConverterRustBuffer<FfiCalen
             FfiConverterBoolean.read(buf),
             FfiConverterTypeFfiYearProgressMode.read(buf),
             FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -1278,7 +1284,9 @@ public object FfiConverterTypeFfiCalendarConfig: FfiConverterRustBuffer<FfiCalen
             FfiConverterBoolean.allocationSize(value.`showTodayHighlight`) +
             FfiConverterBoolean.allocationSize(value.`showDateStreamOnTablet`) +
             FfiConverterTypeFfiYearProgressMode.allocationSize(value.`progressMode`) +
-            FfiConverterInt.allocationSize(value.`tzOffsetMinutes`)
+            FfiConverterInt.allocationSize(value.`tzOffsetMinutes`) +
+            FfiConverterBoolean.allocationSize(value.`showClock`) +
+            FfiConverterBoolean.allocationSize(value.`clock24h`)
     )
 
     override fun write(value: FfiCalendarConfig, buf: ByteBuffer) {
@@ -1288,6 +1296,8 @@ public object FfiConverterTypeFfiCalendarConfig: FfiConverterRustBuffer<FfiCalen
             FfiConverterBoolean.write(value.`showDateStreamOnTablet`, buf)
             FfiConverterTypeFfiYearProgressMode.write(value.`progressMode`, buf)
             FfiConverterInt.write(value.`tzOffsetMinutes`, buf)
+            FfiConverterBoolean.write(value.`showClock`, buf)
+            FfiConverterBoolean.write(value.`clock24h`, buf)
     }
 }
 

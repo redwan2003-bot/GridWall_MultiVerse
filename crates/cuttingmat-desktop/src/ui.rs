@@ -404,6 +404,7 @@ struct SettingsApp {
     status_error: Option<String>,
     last_edit_at: Option<Instant>,
     sync_flash_until: Option<Instant>,
+    last_preview_minute: u64,
     #[cfg(not(target_os = "windows"))]
     hud_until: Option<Instant>,
 }
@@ -463,6 +464,7 @@ impl SettingsApp {
             status_error: warning.map(|w| redact_pii(&w)),
             last_edit_at: None,
             sync_flash_until: None,
+            last_preview_minute: 0,
             #[cfg(not(target_os = "windows"))]
             hud_until: None,
         }
@@ -543,6 +545,7 @@ impl SettingsApp {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        self.last_preview_minute = now_secs / 60;
         let runtime = RuntimeState {
             os_dark_mode: query_os_dark_mode(),
             timestamp_secs: now_secs,
@@ -835,6 +838,27 @@ impl SettingsApp {
                 "Date Stream on Tablet",
                 &mut self.config.calendar.show_date_stream_on_tablet,
             );
+        }
+
+        section_divider(ui);
+        section_heading(ui, "Clock");
+        changed |= property_toggle_row(ui, "Show Clock", &mut self.config.calendar.show_clock);
+        if self.config.calendar.show_clock {
+            property_row(ui, "Format", |ui| {
+                let opts = [(false, "12-Hour"), (true, "24-Hour")];
+                ui.allocate_ui_with_layout(
+                    egui::vec2(168.0, 28.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        changed |= segmented_control(
+                            ui,
+                            "clock_fmt_seg",
+                            &mut self.config.calendar.clock_24h,
+                            &opts,
+                        );
+                    },
+                );
+            });
         }
 
         section_divider(ui);
@@ -1640,6 +1664,17 @@ impl SettingsApp {
 impl eframe::App for SettingsApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.config.calendar.show_clock {
+            let now_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            if now_secs / 60 != self.last_preview_minute {
+                self.preview_dirty = true;
+            }
+            let wait_secs = (60 - (now_secs % 60)).max(1);
+            ctx.request_repaint_after(Duration::from_secs(wait_secs));
+        }
         self.refresh_preview_if_dirty(&ctx);
 
         let mut changed = false;

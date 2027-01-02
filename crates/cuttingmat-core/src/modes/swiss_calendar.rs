@@ -11,7 +11,8 @@ use crate::calendar::locale::{
     spelled_day_count, DateFormat,
 };
 use crate::calendar::math::{
-    compute_month_summary, month_days_list, resolve_effective_date, LocalDate, MonthSummary,
+    compute_month_summary, format_swiss_clock, month_days_list, resolve_effective_date,
+    resolve_effective_time_hm, LocalDate, MonthSummary,
 };
 use crate::config::{CalendarStyle, MatConfig, RenderError, RuntimeState, YearProgressMode};
 use crate::geometry::{DisplayGeometry, GridLayout};
@@ -151,8 +152,8 @@ pub fn render_swiss_overlay(
                 );
             }
             render_style1(
-                pixels, w, h, &mut cache, &summary, date, cfg, safe_x0, safe_y0, safe_x1, safe_y1,
-                usable_w, usable_h, min_dim, ink, ink_muted, rule_color, accent, today_bg,
+                pixels, w, h, &mut cache, &summary, date, cfg, runtime, safe_x0, safe_y0, safe_x1,
+                safe_y1, usable_w, usable_h, min_dim, ink, ink_muted, rule_color, accent, today_bg,
                 today_fg,
             );
         }
@@ -161,8 +162,9 @@ pub fn render_swiss_overlay(
                 draw_horizontal_rules(pixels, w, h, 8, rule_color);
             }
             render_style2(
-                pixels, w, h, &mut cache, &summary, date, cfg, safe_x0, safe_y0, safe_x1, safe_y1,
-                usable_w, usable_h, min_dim, ink, ink_muted, rule_color, today_bg, today_fg,
+                pixels, w, h, &mut cache, &summary, date, cfg, runtime, safe_x0, safe_y0, safe_x1,
+                safe_y1, usable_w, usable_h, min_dim, ink, ink_muted, rule_color, accent, today_bg,
+                today_fg,
             );
         }
         ResolvedCalendarStyle::PortraitMobile => {
@@ -170,8 +172,8 @@ pub fn render_swiss_overlay(
                 draw_horizontal_rules(pixels, w, h, 10, rule_color);
             }
             render_portrait_mobile(
-                pixels, w, h, &mut cache, &summary, date, display, cfg, safe_x0, safe_x1, safe_y1,
-                usable_w, ink, ink_muted, rule_color, accent,
+                pixels, w, h, &mut cache, &summary, date, display, cfg, runtime, safe_x0, safe_x1,
+                safe_y1, usable_w, ink, ink_muted, rule_color, accent,
             );
         }
         ResolvedCalendarStyle::FoldableTablet => {
@@ -179,14 +181,188 @@ pub fn render_swiss_overlay(
                 draw_horizontal_rules(pixels, w, h, 8, rule_color);
             }
             render_foldable_tablet(
-                pixels, w, h, &mut cache, &summary, date, cfg, safe_x0, safe_y0, safe_x1, safe_y1,
-                usable_w, usable_h, min_dim, ink, ink_muted, rule_color, accent, today_bg,
+                pixels, w, h, &mut cache, &summary, date, cfg, runtime, safe_x0, safe_y0, safe_x1,
+                safe_y1, usable_w, usable_h, min_dim, ink, ink_muted, rule_color, accent, today_bg,
                 today_fg,
             );
         }
     }
 
     Ok(())
+}
+
+/// Renders a matte Swiss instrument timepiece card over pure `CuttingMat` mode when
+/// `cfg.calendar.show_clock` is enabled.
+pub fn render_cutting_mat_clock(
+    pixels: &mut [u8],
+    display: &DisplayGeometry,
+    layout: &GridLayout,
+    cfg: &MatConfig,
+    runtime: &RuntimeState,
+    palette: &ResolvedPalette,
+) -> Result<(), RenderError> {
+    if !cfg.calendar.show_clock {
+        return Ok(());
+    }
+    let w = display.width_px as usize;
+    let h = display.height_px as usize;
+    if w < 80 || h < 80 {
+        return Ok(());
+    }
+    let min_dim = w.min(h) as f32;
+    let ox = layout.oled_shift_x as f32;
+    let oy = layout.oled_shift_y as f32;
+    let (hour, minute) = resolve_effective_time_hm(&cfg.calendar, runtime);
+    let (hm, meridiem) = format_swiss_clock(hour, minute, cfg.calendar.clock_24h);
+    let date = resolve_effective_date(&cfg.calendar, runtime);
+    let sub_label = format!(
+        "{} · {}",
+        date.to_iso_string(),
+        date.weekday().as_name().to_uppercase()
+    );
+    let accent = palette_accent_color(cfg.active_palette(runtime.os_dark_mode), palette);
+    let ink = palette.text;
+    let ink_muted = RgbaColor::new(ink.r, ink.g, ink.b, 192);
+    let mer_color = if accent.a == 255 { accent } else { ink_muted };
+
+    let mut cache = GlyphCache::new()?;
+    let max_card_w = (layout.grid_rect.width as f32 * 0.86).max(64.0);
+    let clock_px = fit_font_size(
+        &mut cache,
+        &hm,
+        (min_dim * 0.082).clamp(20.0, 160.0),
+        max_card_w * 0.72,
+    );
+    let mer_px = (clock_px * 0.36).clamp(10.0, 64.0);
+    let sub_px = (clock_px * 0.24).clamp(10.0, 36.0);
+
+    let hm_w = cache.measure_width_display(&hm, clock_px);
+    let mer_gap = if meridiem.is_some() {
+        clock_px * 0.16
+    } else {
+        0.0
+    };
+    let mer_w = meridiem.map_or(0.0, |m| cache.measure_width_display(m, mer_px));
+    let clock_row_w = hm_w + mer_gap + mer_w;
+    let sub_w = cache.measure_width_display(&sub_label, sub_px);
+
+    let pad_x = (clock_px * 0.42).clamp(14.0, 54.0);
+    let pad_y = (clock_px * 0.34).clamp(12.0, 44.0);
+    let gap_sub = (sub_px * 1.35).clamp(12.0, 46.0);
+    let card_w = (clock_row_w.max(sub_w) + pad_x * 2.0).min(w as f32 - 16.0);
+    let card_h = pad_y * 2.0 + clock_px * 0.84 + gap_sub;
+
+    let gx = layout.grid_rect.x as f32;
+    let gy = layout.grid_rect.y as f32;
+    let gw = layout.grid_rect.width as f32;
+    let gh = layout.grid_rect.height as f32;
+
+    let card_x = (gx + (gw - card_w) * 0.5 + ox).clamp(4.0, (w as f32 - card_w - 4.0).max(4.0));
+    let preferred_cy = (gy + gh * 0.30).max(display.safe_insets.top as f32 + min_dim * 0.12);
+    let card_y = (preferred_cy - card_h * 0.5 + oy).clamp(4.0, (h as f32 - card_h - 4.0).max(4.0));
+
+    let card_bg = RgbaColor::new(palette.surface.r, palette.surface.g, palette.surface.b, 232);
+    fill_rect_rgba(
+        pixels,
+        display.width_px,
+        display.height_px,
+        [card_x, card_y, card_w, card_h],
+        card_bg,
+    );
+    draw_rule_line(
+        pixels,
+        w,
+        h,
+        card_x,
+        card_x + card_w,
+        card_y,
+        palette.border,
+    );
+    draw_rule_line(
+        pixels,
+        w,
+        h,
+        card_x,
+        card_x + card_w,
+        card_y + card_h,
+        palette.border,
+    );
+    draw_vline_segment_alpha(
+        pixels,
+        w,
+        h,
+        card_x,
+        card_y,
+        card_y + card_h,
+        palette.border,
+    );
+    draw_vline_segment_alpha(
+        pixels,
+        w,
+        h,
+        card_x + card_w,
+        card_y,
+        card_y + card_h,
+        palette.border,
+    );
+
+    let time_baseline = card_y + pad_y + clock_px * 0.78;
+    let time_x = card_x + (card_w - clock_row_w) * 0.5;
+    cache.draw_text_display(pixels, w, h, &hm, time_x, time_baseline, clock_px, ink);
+    if let Some(m) = meridiem {
+        cache.draw_text_display(
+            pixels,
+            w,
+            h,
+            m,
+            time_x + hm_w + mer_gap,
+            time_baseline,
+            mer_px,
+            mer_color,
+        );
+    }
+
+    let sub_x = card_x + (card_w - sub_w) * 0.5;
+    let sub_y = time_baseline + gap_sub;
+    cache.draw_text_display(pixels, w, h, &sub_label, sub_x, sub_y, sub_px, ink_muted);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_inline_clock(
+    pixels: &mut [u8],
+    w: usize,
+    h: usize,
+    cache: &mut GlyphCache,
+    cfg: &MatConfig,
+    runtime: &RuntimeState,
+    x: f32,
+    baseline_y: f32,
+    clock_px: f32,
+    max_width: f32,
+    ink: RgbaColor,
+    mer_color: RgbaColor,
+    mer_scale: f32,
+) -> f32 {
+    let (hour, minute) = resolve_effective_time_hm(&cfg.calendar, runtime);
+    let (hm, meridiem) = format_swiss_clock(hour, minute, cfg.calendar.clock_24h);
+    let fit_px = fit_font_size(cache, &hm, clock_px, max_width);
+    cache.draw_text_display(pixels, w, h, &hm, x, baseline_y, fit_px, ink);
+    if let Some(m) = meridiem {
+        let hm_w = cache.measure_width_display(&hm, fit_px);
+        let mer_px = (fit_px * mer_scale).clamp(10.0, 96.0);
+        cache.draw_text_display(
+            pixels,
+            w,
+            h,
+            m,
+            x + hm_w + fit_px * 0.16,
+            baseline_y,
+            mer_px,
+            mer_color,
+        );
+    }
+    fit_px
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -198,6 +374,7 @@ fn render_style1(
     summary: &MonthSummary,
     date: LocalDate,
     cfg: &MatConfig,
+    runtime: &RuntimeState,
     x0: f32,
     y0: f32,
     x1: f32,
@@ -246,6 +423,27 @@ fn render_style1(
         meta_px,
         ink_muted,
     );
+
+    // Optional Swiss typographic clock above month title
+    if cfg.calendar.show_clock {
+        let mer_color = if accent.a == 255 { accent } else { ink_muted };
+        let clock_px = (min_dim * 0.068).clamp(18.0, 140.0);
+        draw_inline_clock(
+            pixels,
+            w,
+            h,
+            cache,
+            cfg,
+            runtime,
+            x0,
+            y0 + usable_h * 0.255,
+            clock_px,
+            usable_w * 0.48,
+            ink,
+            mer_color,
+            0.38,
+        );
+    }
 
     // Mid-left large month title
     let title_px = fit_font_size(
@@ -336,6 +534,7 @@ fn render_style2(
     summary: &MonthSummary,
     date: LocalDate,
     cfg: &MatConfig,
+    runtime: &RuntimeState,
     x0: f32,
     y0: f32,
     x1: f32,
@@ -346,6 +545,7 @@ fn render_style2(
     ink: RgbaColor,
     ink_muted: RgbaColor,
     rule_color: RgbaColor,
+    accent: RgbaColor,
     today_bg: RgbaColor,
     today_fg: RgbaColor,
 ) {
@@ -403,6 +603,27 @@ fn render_style2(
 
     let header_rule_y = y0 + meta_px + line_h * 1.65;
     draw_rule_line(pixels, w, h, x0, x1, header_rule_y, rule_color);
+
+    // Optional Swiss typographic clock above month title
+    if cfg.calendar.show_clock {
+        let mer_color = if accent.a == 255 { accent } else { ink_muted };
+        let clock_px = (min_dim * 0.068).clamp(18.0, 140.0);
+        draw_inline_clock(
+            pixels,
+            w,
+            h,
+            cache,
+            cfg,
+            runtime,
+            x0,
+            y0 + usable_h * 0.255,
+            clock_px,
+            usable_w * 0.48,
+            ink,
+            mer_color,
+            0.38,
+        );
+    }
 
     // Mid-left large month title
     let title_px = fit_font_size(
@@ -469,6 +690,7 @@ fn render_portrait_mobile(
     date: LocalDate,
     display: &DisplayGeometry,
     cfg: &MatConfig,
+    runtime: &RuntimeState,
     x0: f32,
     x1: f32,
     y1: f32,
@@ -532,7 +754,54 @@ fn render_portrait_mobile(
     let lh = meta_px * 1.32;
     let bot_y1 = y1 - lh;
     let bot_y2 = y1;
-    draw_rule_line(pixels, w, h, x0, x1, bot_y1 - meta_px * 1.25, rule_color);
+    let bot_rule_y = bot_y1 - meta_px * 1.25;
+    draw_rule_line(pixels, w, h, x0, x1, bot_rule_y, rule_color);
+
+    // Optional Swiss typographic wall clock centered in open band between header and footer
+    if cfg.calendar.show_clock {
+        let header_bottom = cur_y
+            + meta_px
+                * if cfg.calendar.show_today_highlight {
+                    4.4
+                } else {
+                    2.9
+                };
+        let band_h = bot_rule_y - header_bottom;
+        if band_h > meta_px * 2.2 {
+            let mer_color = if accent.a == 255 { accent } else { ink_muted };
+            let target_px = (w as f32 * 0.145).clamp(24.0, 260.0);
+            let center_y = header_bottom + band_h * 0.5;
+            let baseline_y = center_y + target_px * 0.24;
+            let fit_px = draw_inline_clock(
+                pixels,
+                w,
+                h,
+                cache,
+                cfg,
+                runtime,
+                x0,
+                baseline_y,
+                target_px,
+                usable_w * 0.78,
+                ink,
+                mer_color,
+                0.34,
+            );
+            if !cfg.calendar.show_today_highlight {
+                let sub = format!("{} · {:02}", date.weekday().as_name(), date.day);
+                cache.draw_text_display(
+                    pixels,
+                    w,
+                    h,
+                    &sub,
+                    x0,
+                    baseline_y + (fit_px * 0.34).max(meta_px * 1.1),
+                    meta_px * 0.88,
+                    ink_muted,
+                );
+            }
+        }
+    }
 
     let d_label = format!("{} Days", summary.days_in_month);
     let wk_label = format!("{} Weekends", summary.weekend_count);
@@ -573,6 +842,7 @@ fn render_foldable_tablet(
     summary: &MonthSummary,
     date: LocalDate,
     cfg: &MatConfig,
+    runtime: &RuntimeState,
     x0: f32,
     y0: f32,
     x1: f32,
@@ -627,6 +897,25 @@ fn render_foldable_tablet(
         (min_dim * 0.13).clamp(24.0, 260.0),
         usable_w * 0.78,
     );
+    if cfg.calendar.show_clock {
+        let mer_color = if accent.a == 255 { accent } else { ink_muted };
+        let clock_px = (min_dim * 0.068).clamp(18.0, 140.0);
+        draw_inline_clock(
+            pixels,
+            w,
+            h,
+            cache,
+            cfg,
+            runtime,
+            x0,
+            y0 + usable_h * 0.255,
+            clock_px,
+            usable_w * 0.48,
+            ink,
+            mer_color,
+            0.38,
+        );
+    }
     cache.draw_text_display(
         pixels,
         w,
@@ -945,6 +1234,33 @@ fn draw_hline_alpha(
     let row = y * w * 4;
     for x in x0..=end {
         let off = row + x * 4;
+        let blended = RgbaColor::blend_over_opaque(
+            [pixels[off], pixels[off + 1], pixels[off + 2], 255],
+            color,
+        );
+        pixels[off..off + 4].copy_from_slice(&blended);
+    }
+}
+
+fn draw_vline_segment_alpha(
+    pixels: &mut [u8],
+    w: usize,
+    h: usize,
+    x: f32,
+    y0: f32,
+    y1: f32,
+    color: RgbaColor,
+) {
+    let px = x.round() as i32;
+    if px < 0 || px >= w as i32 {
+        return;
+    }
+    let sy = y0.round().clamp(0.0, h.saturating_sub(1) as f32) as usize;
+    let ey = y1.round().clamp(0.0, h.saturating_sub(1) as f32) as usize;
+    let stride = w * 4;
+    let ux = px as usize;
+    for y in sy..=ey {
+        let off = y * stride + ux * 4;
         let blended = RgbaColor::blend_over_opaque(
             [pixels[off], pixels[off + 1], pixels[off + 2], 255],
             color,

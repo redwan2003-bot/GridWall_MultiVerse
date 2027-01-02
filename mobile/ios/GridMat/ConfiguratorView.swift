@@ -3,6 +3,12 @@ import Foundation
 import SwiftUI
 import UIKit
 
+private enum WallpaperTargetScreen: String, CaseIterable {
+    case lockScreen = "Lock Screen"
+    case homeScreen = "Home Screen"
+    case both = "Lock & Home"
+}
+
 struct ConfiguratorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -12,6 +18,9 @@ struct ConfiguratorView: View {
     @State private var calendarStyle: FfiCalendarStyle = .auto
     @State private var weekendRule: FfiWeekendRule = .satSun
     @State private var todayHighlight: Bool = false
+    @State private var showClock: Bool = false
+    @State private var clock24h: Bool = false
+    @State private var targetScreen: WallpaperTargetScreen = .lockScreen
     @State private var selectedPaletteId: String = "classic_craft_green"
     @State private var visualMode: FfiVisualMode = .flat
     @State private var shadowProfile: FfiShadowProfile = .windowBlinds
@@ -127,7 +136,7 @@ struct ConfiguratorView: View {
     }
 
     private var renderKey: String {
-        "\(appMode)|\(calendarStyle)|\(weekendRule)|\(todayHighlight)|\(selectedPaletteId)|\(visualMode)|\(shadowProfile)|\(grainOpacity)|\(gridVariant)|\(measurementSystem)|\(alignmentMode)|\(enableOledShift)|\(respectClockZone)|\(useCalibration)|\(cardWidthPx)|\(colorScheme == .dark)|\(reduceMotion)|\(isLowPowerMode)"
+        "\(appMode)|\(calendarStyle)|\(weekendRule)|\(todayHighlight)|\(showClock)|\(clock24h)|\(targetScreen.rawValue)|\(selectedPaletteId)|\(visualMode)|\(shadowProfile)|\(grainOpacity)|\(gridVariant)|\(measurementSystem)|\(alignmentMode)|\(enableOledShift)|\(respectClockZone)|\(useCalibration)|\(cardWidthPx)|\(colorScheme == .dark)|\(reduceMotion)|\(isLowPowerMode)"
     }
 
     private var modeSection: some View {
@@ -158,6 +167,15 @@ struct ConfiguratorView: View {
 
                 Toggle("Live Today Highlight", isOn: $todayHighlight)
             }
+
+            Toggle("Show Wall Clock", isOn: $showClock)
+            if showClock {
+                Picker("Clock Format", selection: $clock24h) {
+                    Text("12-Hour (AM/PM)").tag(false)
+                    Text("24-Hour").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
         }
     }
 
@@ -182,10 +200,25 @@ struct ConfiguratorView: View {
 
     private var actionButtons: some View {
         VStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Target Screen")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Picker("Target Screen", selection: $targetScreen) {
+                    ForEach(WallpaperTargetScreen.allCases, id: \.self) { option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: targetScreen) { _, next in
+                    respectClockZone = (next != .homeScreen)
+                }
+            }
+
             Button {
                 saveWallpaperToPhotos()
             } label: {
-                Label("Save Wallpaper PNG to Photos", systemImage: "square.and.arrow.down")
+                Label("Save for \(targetScreen.rawValue)", systemImage: "square.and.arrow.down")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -390,7 +423,9 @@ struct ConfiguratorView: View {
             showTodayHighlight: todayHighlight,
             showDateStreamOnTablet: false,
             progressMode: .monthlyRange,
-            tzOffsetMinutes: Int32(tzMinutes)
+            tzOffsetMinutes: Int32(tzMinutes),
+            showClock: showClock,
+            clock24h: clock24h
         )
 
         let runtime = FfiRuntimeState(

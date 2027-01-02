@@ -10,15 +10,15 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("GridMat Setup")]
 [assembly: AssemblyDescription("Installer for GridMat Procedural Cutting-Mat & Swiss Calendar Wallpaper Engine")]
 [assembly: AssemblyProduct("GridMat")]
-[assembly: AssemblyVersion("0.1.1.0")]
-[assembly: AssemblyFileVersion("0.1.1.0")]
+[assembly: AssemblyVersion("0.1.2.0")]
+[assembly: AssemblyFileVersion("0.1.2.0")]
 
 namespace GridMatSetup
 {
     static class Program
     {
         const string AppName = "GridMat";
-        const string AppVersion = "0.1.1";
+        const string AppVersion = "0.1.2";
         const string Publisher = "GridMat Contributors";
         const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\GridMat";
         const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -289,7 +289,7 @@ namespace GridMatSetup
 
         public SetupForm(string defaultDir)
         {
-            Text = "GridMat 0.1.1 Setup";
+            Text = "GridMat 0.1.2 Setup";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -305,7 +305,7 @@ namespace GridMatSetup
 
             var title = new Label
             {
-                Text = "GridMat 0.1.1",
+                Text = "GridMat 0.1.2",
                 Font = new Font("Segoe UI", 16, FontStyle.Bold),
                 ForeColor = Color.FromArgb(232, 239, 234),
                 Location = new Point(24, 20),
@@ -423,7 +423,7 @@ namespace GridMatSetup
                 _statusLabel.Text = "Installation complete.";
                 MessageBox.Show(
                     this,
-                    "GridMat 0.1.1 was installed successfully.",
+                    "GridMat 0.1.2 was installed successfully.",
                     "GridMat Setup",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information

@@ -7,8 +7,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("GridMat Uninstaller")]
 [assembly: AssemblyProduct("GridMat")]
-[assembly: AssemblyVersion("0.1.1.0")]
-[assembly: AssemblyFileVersion("0.1.1.0")]
+[assembly: AssemblyVersion("0.1.2.0")]
+[assembly: AssemblyFileVersion("0.1.2.0")]
 
 namespace GridMatUninstall
 {
@@ -34,7 +34,7 @@ namespace GridMatUninstall
             if (!silent)
             {
                 var choice = MessageBox.Show(
-                    "Remove GridMat 0.1.1 from this computer?",
+                    "Remove GridMat 0.1.2 from this computer?",
                     "Uninstall GridMat",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question

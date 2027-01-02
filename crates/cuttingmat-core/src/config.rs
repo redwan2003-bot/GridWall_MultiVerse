@@ -118,6 +118,10 @@ pub struct CalendarConfig {
     #[serde(default = "default_auto_tz")]
     pub auto_tz: bool,
     pub date_override: Option<(i32, u8, u8)>,
+    #[serde(default)]
+    pub show_clock: bool,
+    #[serde(default)]
+    pub clock_24h: bool,
 }
 
 impl Default for CalendarConfig {
@@ -131,6 +135,8 @@ impl Default for CalendarConfig {
             tz_offset_minutes: 0,
             auto_tz: true,
             date_override: None,
+            show_clock: false,
+            clock_24h: false,
         }
     }
 }
@@ -151,6 +157,8 @@ impl CalendarConfig {
             tz_offset_minutes: self.tz_offset_minutes.clamp(-720, 840),
             auto_tz: self.auto_tz,
             date_override,
+            show_clock: self.show_clock,
+            clock_24h: self.clock_24h,
         }
     }
 }
@@ -546,6 +554,8 @@ impl MatConfig {
             "calendar_style": format!("{:?}", clamped.calendar.style),
             "weekend_rule": clamped.calendar.weekend_rule.slug(),
             "today_highlight": clamped.calendar.show_today_highlight,
+            "show_clock": clamped.calendar.show_clock,
+            "clock_24h": clamped.calendar.clock_24h,
             "visual_mode": format!("{:?}", clamped.visual_mode),
             "shadow_profile": format!("{:?}", clamped.shadow_profile),
             "shadow_opacity": clamped.shadow_opacity,
